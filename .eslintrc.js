@@ -1,5 +1,10 @@
 module.exports = {
   root: true,
+  globals: {
+    defineProps: 'readonly',
+    defineEmits: 'readonly',
+    defineExpose: 'readonly'
+  },
   env: {
     node: true
   },
