@@ -114,6 +114,12 @@ const DEFAULT_SHARED_CONTENT = {
 const SHARED_API_BASE = '/__shared-api'
 const SHARED_MEDIA_PREFIX = 'shared-media://'
 const AGENT_BRIDGE_KEY = 'editorAgent'
+const AGENT_COMMAND_API_BASE = `${SHARED_API_BASE}/agent/command`
+const AGENT_POLL_INTERVAL_MS = 900
+
+const createAgentClientId = () =>
+  `web_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+const AGENT_CLIENT_ID = createAgentClientId()
 
 // 页面级状态:
 // - UI 状态（菜单、只读）
@@ -137,6 +143,8 @@ let sharedSaveTimer = null
 let sharedSaveInFlight = false
 let pendingSharedPayload = null
 let previousAgentBridge = undefined
+let agentPollTimer = null
+let agentPollInFlight = false
 
 // 将 shared-media://<id> 解析回后端媒体 ID。
 const parseMediaRef = (value) => {
@@ -436,6 +444,96 @@ const executeEditorCommand = async (commandPayload = {}) => {
   return { ok: false, message: `Unsupported command type: ${type}` }
 }
 
+const normalizeAgentCommandResult = (result) => {
+  if (result && typeof result === 'object' && Object.prototype.hasOwnProperty.call(result, 'ok')) {
+    return {
+      ok: result.ok === true,
+      message: result?.message ? String(result.message) : '',
+      data: result?.data ?? null
+    }
+  }
+  return {
+    ok: true,
+    message: '',
+    data: result ?? null
+  }
+}
+
+const reportAgentCommandResult = async (commandId, result) => {
+  await fetch(`${AGENT_COMMAND_API_BASE}/result`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      id: commandId,
+      clientId: AGENT_CLIENT_ID,
+      result: normalizeAgentCommandResult(result)
+    })
+  })
+}
+
+const pollAgentCommandOnce = async () => {
+  if (agentPollInFlight || !sharedReady.value) {
+    return
+  }
+
+  agentPollInFlight = true
+  try {
+    const pollResponse = await fetch(
+      `${AGENT_COMMAND_API_BASE}/poll?clientId=${encodeURIComponent(AGENT_CLIENT_ID)}`,
+      {
+        method: 'GET'
+      }
+    )
+    if (!pollResponse.ok) {
+      return
+    }
+
+    const pollPayload = await pollResponse.json()
+    const command = pollPayload?.command
+    if (!command?.id || !command?.type) {
+      return
+    }
+
+    let executionResult = null
+    try {
+      executionResult = await executeEditorCommand({
+        type: command.type,
+        payload: command.payload || {}
+      })
+    } catch (error) {
+      executionResult = {
+        ok: false,
+        message: error?.message || 'Command execution crashed'
+      }
+    }
+
+    await reportAgentCommandResult(command.id, executionResult)
+  } catch (error) {
+    // 轮询网络故障不阻断页面交互，下一轮自动重试。
+  } finally {
+    agentPollInFlight = false
+  }
+}
+
+const startAgentCommandPolling = () => {
+  if (agentPollTimer) {
+    clearInterval(agentPollTimer)
+  }
+  agentPollTimer = setInterval(() => {
+    pollAgentCommandOnce()
+  }, AGENT_POLL_INTERVAL_MS)
+  pollAgentCommandOnce()
+}
+
+const stopAgentCommandPolling = () => {
+  if (agentPollTimer) {
+    clearInterval(agentPollTimer)
+    agentPollTimer = null
+  }
+}
+
 // 媒体上传状态桥接到顶部 save pill。
 const handleMediaUpload = (payload) => {
   if (!payload) {
@@ -485,12 +583,14 @@ onMounted(() => {
       'focus_comment'
     ]
   }
+  startAgentCommandPolling()
   loadSharedDocument()
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocumentClick)
   clearTimeout(sharedSaveTimer)
+  stopAgentCommandPolling()
   const currentBridge = window[AGENT_BRIDGE_KEY]
   if (currentBridge && typeof currentBridge === 'object' && currentBridge.execute === executeEditorCommand) {
     if (typeof previousAgentBridge === 'undefined') {

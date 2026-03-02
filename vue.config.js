@@ -6,6 +6,18 @@ const SHARED_DIR = path.resolve(__dirname, '.shared-data')
 const SHARED_MEDIA_DIR = path.join(SHARED_DIR, 'media')
 const SHARED_DOC_FILE = path.join(SHARED_DIR, 'document.json')
 const SHARED_MEDIA_INDEX_FILE = path.join(SHARED_DIR, 'media-index.json')
+const SHARED_AGENT_COMMAND_FILE = path.join(SHARED_DIR, 'agent-command-queue.json')
+const AGENT_DISPATCH_TIMEOUT_MS = 30 * 1000
+const AGENT_QUEUE_LIMIT = 500
+const SAFE_CLIENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,80}$/
+const ALLOWED_AGENT_COMMAND_TYPES = new Set([
+  'select_range',
+  'scroll_to_selection',
+  'jump_heading',
+  'jump_text',
+  'inspect_text_nodes',
+  'focus_comment'
+])
 
 const ensureDir = (dirPath) => {
   if (!fs.existsSync(dirPath)) {
@@ -74,6 +86,77 @@ const inferExtensionByMime = (mime) => {
   if (mime === 'image/gif') return '.gif'
   if (mime === 'image/svg+xml') return '.svg'
   return ''
+}
+
+const createAgentCommandId = () => `cmd_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`
+
+const sanitizeClientId = (value) => {
+  const raw = String(value || '').trim()
+  if (!raw || !SAFE_CLIENT_ID_PATTERN.test(raw)) {
+    return 'web_client'
+  }
+  return raw
+}
+
+const normalizeAgentType = (value) => String(value || '').trim().toLowerCase()
+
+const readAgentCommandStore = () => {
+  const fallback = { commands: [] }
+  const raw = readJsonFile(SHARED_AGENT_COMMAND_FILE, fallback)
+  if (!raw || !Array.isArray(raw.commands)) {
+    return fallback
+  }
+  return {
+    commands: raw.commands.filter((item) => item && typeof item.id === 'string')
+  }
+}
+
+const writeAgentCommandStore = (store) => {
+  const commands = Array.isArray(store?.commands) ? store.commands : []
+  const normalized = commands
+    .slice(-AGENT_QUEUE_LIMIT)
+    .map((command) => ({
+      id: String(command.id || ''),
+      type: normalizeAgentType(command.type),
+      payload: command?.payload && typeof command.payload === 'object' ? command.payload : {},
+      status: String(command.status || 'pending'),
+      createdAt: Number(command.createdAt) || Date.now(),
+      claimedAt: command.claimedAt ? Number(command.claimedAt) : null,
+      claimedBy: command.claimedBy ? String(command.claimedBy) : null,
+      completedAt: command.completedAt ? Number(command.completedAt) : null,
+      result: command.result && typeof command.result === 'object' ? command.result : null
+    }))
+    .filter((command) => command.id && command.type)
+
+  writeJsonFile(SHARED_AGENT_COMMAND_FILE, { commands: normalized })
+}
+
+const recycleExpiredDispatchedCommands = (store) => {
+  const now = Date.now()
+  const commands = Array.isArray(store?.commands) ? store.commands : []
+  let changed = false
+
+  const nextCommands = commands.map((command) => {
+    if (
+      command.status === 'dispatched' &&
+      Number(command.claimedAt) > 0 &&
+      now - Number(command.claimedAt) > AGENT_DISPATCH_TIMEOUT_MS
+    ) {
+      changed = true
+      return {
+        ...command,
+        status: 'pending',
+        claimedAt: null,
+        claimedBy: null
+      }
+    }
+    return command
+  })
+
+  if (changed) {
+    return { changed: true, store: { commands: nextCommands } }
+  }
+  return { changed: false, store }
 }
 
 module.exports = defineConfig({
@@ -193,6 +276,142 @@ module.exports = defineConfig({
         res.setHeader('content-type', mediaRecord.mime || 'application/octet-stream')
         res.setHeader('cache-control', 'public, max-age=31536000, immutable')
         fs.createReadStream(diskPath).pipe(res)
+      })
+
+      app.post('/__shared-api/agent/command', async (req, res) => {
+        try {
+          const body = await collectJsonBody(req, 256 * 1024)
+          const type = normalizeAgentType(body?.type)
+          if (!ALLOWED_AGENT_COMMAND_TYPES.has(type)) {
+            res.status(400).json({
+              ok: false,
+              message: 'Unsupported command type',
+              allowedTypes: [...ALLOWED_AGENT_COMMAND_TYPES]
+            })
+            return
+          }
+
+          const payload =
+            body?.payload && typeof body.payload === 'object' && !Array.isArray(body.payload)
+              ? body.payload
+              : {}
+          const command = {
+            id: createAgentCommandId(),
+            type,
+            payload,
+            status: 'pending',
+            createdAt: Date.now(),
+            claimedAt: null,
+            claimedBy: null,
+            completedAt: null,
+            result: null
+          }
+
+          const store = readAgentCommandStore()
+          store.commands.push(command)
+          writeAgentCommandStore(store)
+
+          res.json({
+            ok: true,
+            id: command.id,
+            status: command.status,
+            createdAt: command.createdAt
+          })
+        } catch (error) {
+          if (error?.message === 'payload-too-large') {
+            res.status(413).json({ ok: false, message: 'Command payload too large' })
+            return
+          }
+          res.status(400).json({ ok: false, message: 'Invalid command payload' })
+        }
+      })
+
+      app.get('/__shared-api/agent/command/poll', (req, res) => {
+        const clientId = sanitizeClientId(req.query?.clientId)
+        const recycled = recycleExpiredDispatchedCommands(readAgentCommandStore())
+        const store = recycled.store
+        if (recycled.changed) {
+          writeAgentCommandStore(store)
+        }
+
+        const nextIndex = store.commands.findIndex((command) => command.status === 'pending')
+        if (nextIndex === -1) {
+          res.json({ ok: true, command: null, clientId })
+          return
+        }
+
+        const nextCommand = {
+          ...store.commands[nextIndex],
+          status: 'dispatched',
+          claimedBy: clientId,
+          claimedAt: Date.now()
+        }
+        store.commands[nextIndex] = nextCommand
+        writeAgentCommandStore(store)
+
+        res.json({
+          ok: true,
+          clientId,
+          command: {
+            id: nextCommand.id,
+            type: nextCommand.type,
+            payload: nextCommand.payload,
+            createdAt: nextCommand.createdAt,
+            claimedAt: nextCommand.claimedAt
+          }
+        })
+      })
+
+      app.post('/__shared-api/agent/command/result', async (req, res) => {
+        try {
+          const body = await collectJsonBody(req, 512 * 1024)
+          const commandId = String(body?.id || '').trim()
+          if (!safeIdPattern.test(commandId)) {
+            res.status(400).json({ ok: false, message: 'Invalid command id' })
+            return
+          }
+
+          const result =
+            body?.result && typeof body.result === 'object' && !Array.isArray(body.result)
+              ? body.result
+              : { ok: false, message: 'Missing command result' }
+          const clientId = sanitizeClientId(body?.clientId)
+          const store = readAgentCommandStore()
+          const commandIndex = store.commands.findIndex((command) => command.id === commandId)
+          if (commandIndex === -1) {
+            res.status(404).json({ ok: false, message: 'Command not found' })
+            return
+          }
+
+          const previous = store.commands[commandIndex]
+          const completedAt = Date.now()
+          const normalizedResult = {
+            ok: result.ok === true,
+            message: result?.message ? String(result.message).slice(0, 500) : '',
+            data: result?.data ?? null
+          }
+          store.commands[commandIndex] = {
+            ...previous,
+            status: normalizedResult.ok ? 'completed' : 'failed',
+            completedAt,
+            claimedBy: previous.claimedBy || clientId,
+            result: normalizedResult
+          }
+          writeAgentCommandStore(store)
+
+          res.json({
+            ok: true,
+            id: commandId,
+            status: store.commands[commandIndex].status,
+            completedAt
+          })
+        } catch (error) {
+          if (error?.message === 'payload-too-large') {
+            res.status(413).json({ ok: false, message: 'Result payload too large' })
+            return
+          }
+          res.status(400).json({ ok: false, message: 'Invalid result payload' })
+        }
       })
 
       return middlewares
