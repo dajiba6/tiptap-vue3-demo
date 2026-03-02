@@ -726,6 +726,85 @@ const getEditorRootElement = () => {
   return canvasElement.querySelector('.tiptap')
 }
 
+const isScrollableElement = (element) => {
+  if (!element || typeof window === 'undefined') {
+    return false
+  }
+  const style = window.getComputedStyle(element)
+  const overflowY = style?.overflowY || ''
+  return /(auto|scroll|overlay)/.test(overflowY) && element.scrollHeight > element.clientHeight + 1
+}
+
+const getScrollContainer = () => {
+  let current = editorCanvasRef.value?.parentElement || null
+  while (current) {
+    if (isScrollableElement(current)) {
+      return current
+    }
+    current = current.parentElement
+  }
+  return window
+}
+
+const smoothScrollToEditorPosition = (instance, position, options = {}) => {
+  if (!instance?.view || !Number.isInteger(position) || position < 0) {
+    return false
+  }
+
+  const docMaxPosition = getDocMaxPosition(instance)
+  if (docMaxPosition === null) {
+    return false
+  }
+  const safePosition = Math.max(0, Math.min(position, docMaxPosition))
+
+  let coords = null
+  try {
+    coords = instance.view.coordsAtPos(safePosition)
+  } catch (error) {
+    return false
+  }
+  if (!coords) {
+    return false
+  }
+
+  const behavior = options.behavior === 'auto' ? 'auto' : 'smooth'
+  const block = options.block === 'start' ? 'start' : options.block === 'end' ? 'end' : 'center'
+  const offset = Number.isFinite(Number(options.offset)) ? Number(options.offset) : 120
+  const scrollContainer = getScrollContainer()
+
+  if (scrollContainer === window) {
+    const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0
+    let targetTop = window.scrollY + coords.top - offset
+    if (block === 'center') {
+      targetTop = window.scrollY + coords.top - viewportHeight / 2
+    } else if (block === 'end') {
+      targetTop = window.scrollY + coords.bottom - viewportHeight + offset
+    }
+    window.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior
+    })
+    return true
+  }
+
+  const containerRect = scrollContainer.getBoundingClientRect()
+  const relativeTop = coords.top - containerRect.top + scrollContainer.scrollTop
+  const relativeBottom = coords.bottom - containerRect.top + scrollContainer.scrollTop
+  let targetTop = relativeTop - offset
+
+  if (block === 'center') {
+    targetTop = relativeTop - scrollContainer.clientHeight / 2
+  } else if (block === 'end') {
+    targetTop = relativeBottom - scrollContainer.clientHeight + offset
+  }
+
+  scrollContainer.scrollTo({
+    top: Math.max(0, targetTop),
+    behavior
+  })
+  return true
+}
+
 // 仅取顶层 block（用于块拖拽排序，避免嵌套列表误算）。
 const getTopLevelBlocks = () => {
   const editorRoot = getEditorRootElement()
@@ -1655,10 +1734,13 @@ const focusComment = (commentId) => {
     .chain()
     .focus()
     .setTextSelection({ from: firstRange.from, to: firstRange.to })
-    .scrollIntoView()
     .run()
   if (!executed) {
     return { ok: false, message: 'Focus comment command failed' }
+  }
+  const smoothScrolled = smoothScrollToEditorPosition(editor.value, firstRange.from)
+  if (!smoothScrolled) {
+    editor.value.commands.scrollIntoView()
   }
 
   activeCommentId.value = commentId
@@ -1774,9 +1856,13 @@ const scrollToSelection = () => {
   }
 
   const currentSelection = editor.value.state?.selection
-  const executed = editor.value.chain().focus().scrollIntoView().run()
+  const executed = editor.value.chain().focus().run()
   if (!executed) {
     return { ok: false, message: 'Scroll command failed' }
+  }
+  const smoothScrolled = smoothScrollToEditorPosition(editor.value, currentSelection?.from ?? 0)
+  if (!smoothScrolled) {
+    editor.value.commands.scrollIntoView()
   }
 
   return {
@@ -1807,6 +1893,7 @@ const jumpToHeading = (payload = {}) => {
 
   const occurrenceRaw = toIntegerOrNull(payload?.occurrence)
   const occurrence = occurrenceRaw !== null ? Math.max(1, occurrenceRaw) : 1
+  const smooth = payload?.smooth !== false
   const matches = []
 
   editor.value.state.doc.descendants((node, pos) => {
@@ -1845,10 +1932,21 @@ const jumpToHeading = (payload = {}) => {
     .chain()
     .focus()
     .setTextSelection({ from: target.from, to: target.to })
-    .scrollIntoView()
     .run()
   if (!executed) {
     return { ok: false, message: 'Jump heading command failed' }
+  }
+  if (smooth) {
+    const smoothScrolled = smoothScrollToEditorPosition(editor.value, target.from, {
+      behavior: 'smooth',
+      block: 'center',
+      offset: 108
+    })
+    if (!smoothScrolled) {
+      editor.value.commands.scrollIntoView()
+    }
+  } else {
+    editor.value.commands.scrollIntoView()
   }
 
   return {
@@ -1856,6 +1954,7 @@ const jumpToHeading = (payload = {}) => {
     data: {
       ...target,
       occurrence,
+      smooth,
       totalMatches: matches.length
     }
   }
