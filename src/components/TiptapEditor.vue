@@ -1960,6 +1960,92 @@ const jumpToHeading = (payload = {}) => {
   }
 }
 
+const jumpToText = (payload = {}) => {
+  if (!editor.value) {
+    return { ok: false, message: 'Editor is not ready' }
+  }
+
+  const queryRaw = String(payload?.text || '').trim()
+  if (!queryRaw) {
+    return { ok: false, message: 'Text query is required' }
+  }
+
+  const caseSensitive = payload?.caseSensitive === true
+  const occurrenceRaw = toIntegerOrNull(payload?.occurrence)
+  const occurrence = occurrenceRaw !== null ? Math.max(1, occurrenceRaw) : 1
+  const smooth = payload?.smooth !== false
+  const needle = caseSensitive ? queryRaw : queryRaw.toLowerCase()
+  const matches = []
+
+  editor.value.state.doc.descendants((node, pos) => {
+    if (!node?.isText || typeof node.text !== 'string' || node.text.length === 0) {
+      return
+    }
+
+    const rawText = node.text
+    const haystack = caseSensitive ? rawText : rawText.toLowerCase()
+    let searchStart = 0
+
+    while (searchStart <= haystack.length) {
+      const matchIndex = haystack.indexOf(needle, searchStart)
+      if (matchIndex === -1) {
+        break
+      }
+
+      const from = pos + matchIndex
+      const to = from + queryRaw.length
+      const snippetStart = Math.max(0, matchIndex - 20)
+      const snippetEnd = Math.min(rawText.length, matchIndex + queryRaw.length + 20)
+      matches.push({
+        from,
+        to,
+        snippet: rawText.slice(snippetStart, snippetEnd)
+      })
+
+      searchStart = matchIndex + Math.max(queryRaw.length, 1)
+    }
+  })
+
+  const target = matches[occurrence - 1]
+  if (!target) {
+    return { ok: false, message: 'Text not found' }
+  }
+
+  const executed = editor.value
+    .chain()
+    .focus()
+    .setTextSelection({ from: target.from, to: target.to })
+    .run()
+  if (!executed) {
+    return { ok: false, message: 'Jump text command failed' }
+  }
+
+  if (smooth) {
+    const smoothScrolled = smoothScrollToEditorPosition(editor.value, target.from, {
+      behavior: 'smooth',
+      block: 'center',
+      offset: 108
+    })
+    if (!smoothScrolled) {
+      editor.value.commands.scrollIntoView()
+    }
+  } else {
+    editor.value.commands.scrollIntoView()
+  }
+
+  return {
+    ok: true,
+    data: {
+      ...target,
+      text: queryRaw,
+      occurrence,
+      caseSensitive,
+      smooth,
+      totalMatches: matches.length
+    }
+  }
+}
+
 // markdown 导入后需要重新走媒体回填与侧栏同步流程。
 const importMarkdown = (markdownText) => {
   if (!editor.value) {
@@ -2020,6 +2106,7 @@ defineExpose({
   selectRange,
   scrollToSelection,
   jumpToHeading,
+  jumpToText,
   focusComment
 })
 
