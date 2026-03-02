@@ -2046,6 +2046,70 @@ const jumpToText = (payload = {}) => {
   }
 }
 
+const inspectTextNodes = (payload = {}) => {
+  if (!editor.value) {
+    return { ok: false, message: 'Editor is not ready' }
+  }
+
+  const limitRaw = toIntegerOrNull(payload?.limit)
+  const limit = limitRaw !== null ? Math.max(1, Math.min(limitRaw, 500)) : 100
+  const includeMarks = payload?.includeMarks !== false
+  const queryRaw = String(payload?.query || '').trim()
+  const caseSensitive = payload?.caseSensitive === true
+  const query = caseSensitive ? queryRaw : queryRaw.toLowerCase()
+  const rows = []
+  let total = 0
+
+  editor.value.state.doc.descendants((node, pos) => {
+    if (!node?.isText || typeof node.text !== 'string' || node.text.length === 0) {
+      return
+    }
+
+    const text = node.text
+    if (query) {
+      const haystack = caseSensitive ? text : text.toLowerCase()
+      if (!haystack.includes(query)) {
+        return
+      }
+    }
+
+    total += 1
+    if (rows.length >= limit) {
+      return
+    }
+
+    const row = {
+      from: pos,
+      to: pos + text.length,
+      size: text.length,
+      text
+    }
+
+    if (includeMarks) {
+      row.marks = Array.isArray(node.marks)
+        ? node.marks.map((mark) => ({
+            name: mark?.type?.name || '',
+            attrs: mark?.attrs || {}
+          }))
+        : []
+    }
+
+    rows.push(row)
+  })
+
+  return {
+    ok: true,
+    data: {
+      total,
+      returned: rows.length,
+      limit,
+      query: queryRaw,
+      caseSensitive,
+      rows
+    }
+  }
+}
+
 // markdown 导入后需要重新走媒体回填与侧栏同步流程。
 const importMarkdown = (markdownText) => {
   if (!editor.value) {
@@ -2107,6 +2171,7 @@ defineExpose({
   scrollToSelection,
   jumpToHeading,
   jumpToText,
+  inspectTextNodes,
   focusComment
 })
 

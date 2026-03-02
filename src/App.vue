@@ -421,6 +421,10 @@ const executeEditorCommand = async (commandPayload = {}) => {
     return runEditorMethod('jumpToText', payload)
   }
 
+  if (type === 'inspect_text_nodes') {
+    return runEditorMethod('inspectTextNodes', payload)
+  }
+
   if (type === 'focus_comment') {
     const commentId = resolveCommentId(commandPayload?.payload)
     if (!commentId) {
@@ -472,7 +476,14 @@ onMounted(() => {
   window[AGENT_BRIDGE_KEY] = {
     ...(currentBridge && typeof currentBridge === 'object' ? currentBridge : {}),
     execute: executeEditorCommand,
-    commands: ['select_range', 'scroll_to_selection', 'jump_heading', 'jump_text', 'focus_comment']
+    commands: [
+      'select_range',
+      'scroll_to_selection',
+      'jump_heading',
+      'jump_text',
+      'inspect_text_nodes',
+      'focus_comment'
+    ]
   }
   loadSharedDocument()
 })
