@@ -113,6 +113,7 @@ const DEFAULT_SHARED_CONTENT = {
 
 const SHARED_API_BASE = '/__shared-api'
 const SHARED_MEDIA_PREFIX = 'shared-media://'
+const AGENT_BRIDGE_KEY = 'editorAgent'
 
 // 页面级状态:
 // - UI 状态（菜单、只读）
@@ -135,6 +136,7 @@ const saveState = ref({
 let sharedSaveTimer = null
 let sharedSaveInFlight = false
 let pendingSharedPayload = null
+let previousAgentBridge = undefined
 
 // 将 shared-media://<id> 解析回后端媒体 ID。
 const parseMediaRef = (value) => {
@@ -363,6 +365,69 @@ const handleEditorChange = (payload) => {
   }
 }
 
+const normalizeAgentCommandType = (value) => String(value || '').trim().toLowerCase()
+
+const resolveCommentId = (payload) => {
+  if (typeof payload === 'string') {
+    return payload.trim()
+  }
+  if (!payload || typeof payload !== 'object') {
+    return ''
+  }
+  return String(payload.commentId || payload.id || '').trim()
+}
+
+const executeEditorCommand = async (commandPayload = {}) => {
+  const type = normalizeAgentCommandType(commandPayload?.type)
+  if (!type) {
+    return { ok: false, message: 'Command type is required' }
+  }
+
+  const editorBridge = editorRef.value
+  if (!editorBridge) {
+    return { ok: false, message: 'Editor bridge is not ready' }
+  }
+
+  const payload =
+    commandPayload?.payload && typeof commandPayload.payload === 'object'
+      ? commandPayload.payload
+      : {}
+
+  const runEditorMethod = (methodName, ...args) => {
+    const method = editorBridge?.[methodName]
+    if (typeof method !== 'function') {
+      return { ok: false, message: `Unsupported editor method: ${methodName}` }
+    }
+    const result = method(...args)
+    if (result && typeof result === 'object' && Object.prototype.hasOwnProperty.call(result, 'ok')) {
+      return result
+    }
+    return { ok: true, data: result ?? null }
+  }
+
+  if (type === 'select_range') {
+    return runEditorMethod('selectRange', payload)
+  }
+
+  if (type === 'scroll_to_selection') {
+    return runEditorMethod('scrollToSelection')
+  }
+
+  if (type === 'jump_heading') {
+    return runEditorMethod('jumpToHeading', payload)
+  }
+
+  if (type === 'focus_comment') {
+    const commentId = resolveCommentId(commandPayload?.payload)
+    if (!commentId) {
+      return { ok: false, message: 'focus_comment requires payload.commentId or payload.id' }
+    }
+    return runEditorMethod('focusComment', commentId)
+  }
+
+  return { ok: false, message: `Unsupported command type: ${type}` }
+}
+
 // 媒体上传状态桥接到顶部 save pill。
 const handleMediaUpload = (payload) => {
   if (!payload) {
@@ -397,12 +462,28 @@ const handleDocumentClick = (event) => {
 
 onMounted(() => {
   document.addEventListener('click', handleDocumentClick)
+  // 开发期调试入口：允许在控制台通过 window.editorAgent.execute(...) 调命令。
+  const currentBridge = window[AGENT_BRIDGE_KEY]
+  previousAgentBridge = currentBridge
+  window[AGENT_BRIDGE_KEY] = {
+    ...(currentBridge && typeof currentBridge === 'object' ? currentBridge : {}),
+    execute: executeEditorCommand,
+    commands: ['select_range', 'scroll_to_selection', 'jump_heading', 'focus_comment']
+  }
   loadSharedDocument()
 })
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDocumentClick)
   clearTimeout(sharedSaveTimer)
+  const currentBridge = window[AGENT_BRIDGE_KEY]
+  if (currentBridge && typeof currentBridge === 'object' && currentBridge.execute === executeEditorCommand) {
+    if (typeof previousAgentBridge === 'undefined') {
+      delete window[AGENT_BRIDGE_KEY]
+    } else {
+      window[AGENT_BRIDGE_KEY] = previousAgentBridge
+    }
+  }
 })
 
 watch(pageTitle, () => {

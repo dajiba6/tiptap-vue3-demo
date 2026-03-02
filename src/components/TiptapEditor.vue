@@ -1602,20 +1602,74 @@ const addComment = () => {
   notifySaveState('saved', 'Comment saved')
 }
 
+const toIntegerOrNull = (value) => {
+  const numberValue = Number(value)
+  if (!Number.isFinite(numberValue)) {
+    return null
+  }
+  return Math.trunc(numberValue)
+}
+
+const getDocMaxPosition = (instance) => {
+  const maxPosition = instance?.state?.doc?.content?.size
+  return Number.isInteger(maxPosition) && maxPosition >= 0 ? maxPosition : null
+}
+
+const normalizeSelectionRange = (instance, rangeLike) => {
+  const maxPosition = getDocMaxPosition(instance)
+  if (!instance || !rangeLike || maxPosition === null) {
+    return null
+  }
+
+  const rawFrom = toIntegerOrNull(rangeLike.from)
+  const rawTo = toIntegerOrNull(rangeLike.to)
+  if (rawFrom === null || rawTo === null) {
+    return null
+  }
+
+  const left = Math.min(rawFrom, rawTo)
+  const right = Math.max(rawFrom, rawTo)
+  const from = Math.max(0, Math.min(left, maxPosition))
+  const to = Math.max(0, Math.min(right, maxPosition))
+
+  return { from, to, maxPosition }
+}
+
 // 从侧栏点击评论时，将选区定位到该评论首段范围。
 const focusComment = (commentId) => {
   if (!editor.value || !commentId) {
-    return
+    return { ok: false, message: 'Comment id is required' }
   }
 
   const target = commentItems.value.find((item) => item.id === commentId)
   if (!target || !Array.isArray(target.ranges) || target.ranges.length === 0) {
-    return
+    return { ok: false, message: 'Comment not found' }
   }
 
-  const firstRange = target.ranges[0]
-  editor.value.chain().focus().setTextSelection({ from: firstRange.from, to: firstRange.to }).run()
+  const firstRange = normalizeSelectionRange(editor.value, target.ranges[0])
+  if (!firstRange) {
+    return { ok: false, message: 'Invalid comment range' }
+  }
+
+  const executed = editor.value
+    .chain()
+    .focus()
+    .setTextSelection({ from: firstRange.from, to: firstRange.to })
+    .scrollIntoView()
+    .run()
+  if (!executed) {
+    return { ok: false, message: 'Focus comment command failed' }
+  }
+
   activeCommentId.value = commentId
+  return {
+    ok: true,
+    data: {
+      commentId,
+      from: firstRange.from,
+      to: firstRange.to
+    }
+  }
 }
 
 // 删除评论只移除 mark，不改正文文本内容。
@@ -1684,6 +1738,129 @@ const resetContent = () => {
   hideTableControls()
 }
 
+const selectRange = (payload = {}) => {
+  if (!editor.value) {
+    return { ok: false, message: 'Editor is not ready' }
+  }
+
+  const normalizedRange = normalizeSelectionRange(editor.value, payload)
+  if (!normalizedRange) {
+    return { ok: false, message: 'Invalid selection payload, expected { from, to }' }
+  }
+
+  const executed = editor.value
+    .chain()
+    .focus()
+    .setTextSelection({ from: normalizedRange.from, to: normalizedRange.to })
+    .scrollIntoView()
+    .run()
+  if (!executed) {
+    return { ok: false, message: 'Select range command failed' }
+  }
+
+  return {
+    ok: true,
+    data: {
+      from: normalizedRange.from,
+      to: normalizedRange.to,
+      maxPosition: normalizedRange.maxPosition
+    }
+  }
+}
+
+const scrollToSelection = () => {
+  if (!editor.value) {
+    return { ok: false, message: 'Editor is not ready' }
+  }
+
+  const currentSelection = editor.value.state?.selection
+  const executed = editor.value.chain().focus().scrollIntoView().run()
+  if (!executed) {
+    return { ok: false, message: 'Scroll command failed' }
+  }
+
+  return {
+    ok: true,
+    data: {
+      from: currentSelection?.from ?? null,
+      to: currentSelection?.to ?? null
+    }
+  }
+}
+
+const jumpToHeading = (payload = {}) => {
+  if (!editor.value) {
+    return { ok: false, message: 'Editor is not ready' }
+  }
+
+  const headingText = String(payload?.text || '')
+    .trim()
+    .toLowerCase()
+  if (!headingText) {
+    return { ok: false, message: 'Heading text is required' }
+  }
+
+  const headingLevel = toIntegerOrNull(payload?.level)
+  if (headingLevel !== null && (headingLevel < 1 || headingLevel > 6)) {
+    return { ok: false, message: 'Heading level must be between 1 and 6' }
+  }
+
+  const occurrenceRaw = toIntegerOrNull(payload?.occurrence)
+  const occurrence = occurrenceRaw !== null ? Math.max(1, occurrenceRaw) : 1
+  const matches = []
+
+  editor.value.state.doc.descendants((node, pos) => {
+    if (node.type.name !== 'heading') {
+      return
+    }
+
+    const nodeLevel = Number(node.attrs?.level || 0)
+    if (headingLevel !== null && nodeLevel !== headingLevel) {
+      return
+    }
+
+    const currentText = String(node.textContent || '')
+      .trim()
+      .toLowerCase()
+    if (currentText !== headingText) {
+      return
+    }
+
+    const from = pos + 1
+    const to = Math.max(from, pos + node.nodeSize - 1)
+    matches.push({
+      from,
+      to,
+      level: nodeLevel,
+      text: node.textContent || ''
+    })
+  })
+
+  const target = matches[occurrence - 1]
+  if (!target) {
+    return { ok: false, message: 'Heading not found' }
+  }
+
+  const executed = editor.value
+    .chain()
+    .focus()
+    .setTextSelection({ from: target.from, to: target.to })
+    .scrollIntoView()
+    .run()
+  if (!executed) {
+    return { ok: false, message: 'Jump heading command failed' }
+  }
+
+  return {
+    ok: true,
+    data: {
+      ...target,
+      occurrence,
+      totalMatches: matches.length
+    }
+  }
+}
+
 // markdown 导入后需要重新走媒体回填与侧栏同步流程。
 const importMarkdown = (markdownText) => {
   if (!editor.value) {
@@ -1740,7 +1917,11 @@ const exportMarkdown = () => {
 // 暴露给父组件（App.vue）在 More 菜单中调用。
 defineExpose({
   importMarkdown,
-  exportMarkdown
+  exportMarkdown,
+  selectRange,
+  scrollToSelection,
+  jumpToHeading,
+  focusComment
 })
 
 onBeforeUnmount(() => {
