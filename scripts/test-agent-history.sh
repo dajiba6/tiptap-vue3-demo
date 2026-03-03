@@ -51,6 +51,7 @@ console.log(`items=${payload.items.length}`);
 if (summary) {
   console.log(`summary.total=${summary.total}`);
   console.log("summary.byStatus=", JSON.stringify(summary.byStatus || {}, null, 2));
+  console.log("summary.failedByCode=", JSON.stringify(summary.failedByCode || {}, null, 2));
   console.log("summary.failedByMessage=", JSON.stringify(summary.failedByMessage || {}, null, 2));
 }
 const first = payload.items[0] || null;
@@ -61,8 +62,9 @@ if (first) {
     status: first.status,
     createdAt: first.createdAt,
     claimedBy: first.claimedBy || null,
+    dispatchLatencyMs: first.dispatchLatencyMs ?? null,
+    executionLatencyMs: first.executionLatencyMs ?? null,
     message: first.result && first.result.message ? first.result.message : ""
   }, null, 2));
 }
 '
-

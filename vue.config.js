@@ -127,7 +127,32 @@ const writeAgentCommandStore = (store) => {
       claimedAt: command.claimedAt ? Number(command.claimedAt) : null,
       claimedBy: command.claimedBy ? String(command.claimedBy) : null,
       completedAt: command.completedAt ? Number(command.completedAt) : null,
-      result: command.result && typeof command.result === 'object' ? command.result : null
+      completedBy: command.completedBy ? String(command.completedBy) : null,
+      dispatchLatencyMs:
+        Number.isFinite(Number(command.dispatchLatencyMs)) && Number(command.dispatchLatencyMs) >= 0
+          ? Number(command.dispatchLatencyMs)
+          : null,
+      executionLatencyMs:
+        Number.isFinite(Number(command.executionLatencyMs)) && Number(command.executionLatencyMs) >= 0
+          ? Number(command.executionLatencyMs)
+          : null,
+      result:
+        command.result && typeof command.result === 'object'
+          ? {
+              ok: command.result.ok === true,
+              code:
+                typeof command.result.code === 'string' && command.result.code.trim()
+                  ? command.result.code.trim().slice(0, 80)
+                  : command.result.ok === true
+                    ? 'OK'
+                    : 'COMMAND_FAILED',
+              message:
+                typeof command.result.message === 'string'
+                  ? command.result.message.slice(0, 500)
+                  : '',
+              data: command.result.data ?? null
+            }
+          : null
     }))
     .filter((command) => command.id && command.type)
 
@@ -203,6 +228,9 @@ const buildCommandHistory = (store, { limit, status, type, includeStats }) => {
     claimedAt: command.claimedAt || null,
     claimedBy: command.claimedBy || null,
     completedAt: command.completedAt || null,
+    completedBy: command.completedBy || null,
+    dispatchLatencyMs: command.dispatchLatencyMs ?? null,
+    executionLatencyMs: command.executionLatencyMs ?? null,
     result: command.result || null
   }))
 
@@ -217,6 +245,7 @@ const buildCommandHistory = (store, { limit, status, type, includeStats }) => {
     failed: 0
   }
   const failedByMessage = {}
+  const failedByCode = {}
   filtered.forEach((command) => {
     if (AGENT_STATUSES.has(command.status)) {
       byStatus[command.status] += 1
@@ -227,6 +256,11 @@ const buildCommandHistory = (store, { limit, status, type, includeStats }) => {
           ? command.result.message.trim().slice(0, 120)
           : 'unknown'
       failedByMessage[reason] = (failedByMessage[reason] || 0) + 1
+      const code =
+        typeof command?.result?.code === 'string' && command.result.code.trim()
+          ? command.result.code.trim().slice(0, 80)
+          : 'COMMAND_FAILED'
+      failedByCode[code] = (failedByCode[code] || 0) + 1
     }
   })
 
@@ -235,7 +269,8 @@ const buildCommandHistory = (store, { limit, status, type, includeStats }) => {
     summary: {
       total: filtered.length,
       byStatus,
-      failedByMessage
+      failedByMessage,
+      failedByCode
     }
   }
 }
@@ -466,8 +501,15 @@ module.exports = defineConfig({
 
           const previous = store.commands[commandIndex]
           const completedAt = Date.now()
+          const claimedAt = Number(previous.claimedAt) > 0 ? Number(previous.claimedAt) : null
           const normalizedResult = {
             ok: result.ok === true,
+            code:
+              typeof result?.code === 'string' && result.code.trim()
+                ? result.code.trim().slice(0, 80)
+                : result.ok === true
+                  ? 'OK'
+                  : 'COMMAND_FAILED',
             message: result?.message ? String(result.message).slice(0, 500) : '',
             data: result?.data ?? null
           }
@@ -475,6 +517,12 @@ module.exports = defineConfig({
             ...previous,
             status: normalizedResult.ok ? 'completed' : 'failed',
             completedAt,
+            completedBy: clientId,
+            dispatchLatencyMs:
+              claimedAt && Number(previous.createdAt) > 0
+                ? Math.max(0, claimedAt - Number(previous.createdAt))
+                : null,
+            executionLatencyMs: claimedAt ? Math.max(0, completedAt - claimedAt) : null,
             claimedBy: previous.claimedBy || clientId,
             result: normalizedResult
           }

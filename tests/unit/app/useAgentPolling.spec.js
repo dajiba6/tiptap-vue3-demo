@@ -46,6 +46,7 @@ describe('useAgentPolling', () => {
     })
 
     expect(result.ok).toBe(false)
+    expect(result.code).toBe('FOCUS_COMMENT_ID_REQUIRED')
     expect(result.message).toContain('focus_comment requires')
     expect(editorRef.value.focusComment).not.toHaveBeenCalled()
   })
@@ -69,6 +70,7 @@ describe('useAgentPolling', () => {
 
     expect(result).toEqual({
       ok: false,
+      code: 'UNSUPPORTED_COMMAND_TYPE',
       message: 'Unsupported command type: unknown_command'
     })
   })
@@ -90,7 +92,11 @@ describe('useAgentPolling', () => {
       payload: { from: 1, to: 2 }
     })
 
-    expect(result).toEqual({ ok: false, message: 'Editor bridge is not ready' })
+    expect(result).toEqual({
+      ok: false,
+      code: 'EDITOR_NOT_READY',
+      message: 'Editor bridge is not ready'
+    })
   })
 
   test('polling consumes command and reports execution result', async () => {
@@ -131,6 +137,7 @@ describe('useAgentPolling', () => {
         result: {
           ok: true,
           message: '',
+          code: 'OK',
           data: { from: 1, to: 2 }
         }
       })

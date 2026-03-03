@@ -26,15 +26,23 @@ const resolveCommentId = (payload) => {
 
 const normalizeAgentCommandResult = (result) => {
   if (result && typeof result === 'object' && Object.prototype.hasOwnProperty.call(result, 'ok')) {
+    const isOk = result.ok === true
     return {
-      ok: result.ok === true,
+      ok: isOk,
       message: result?.message ? String(result.message) : '',
+      code:
+        typeof result?.code === 'string' && result.code.trim()
+          ? result.code.trim()
+          : isOk
+            ? 'OK'
+            : 'COMMAND_FAILED',
       data: result?.data ?? null
     }
   }
   return {
     ok: true,
     message: '',
+    code: 'OK',
     data: result ?? null
   }
 }
@@ -61,12 +69,12 @@ export const useAgentPolling = ({
   const executeEditorCommand = async (commandPayload = {}) => {
     const type = normalizeAgentCommandType(commandPayload?.type)
     if (!type) {
-      return { ok: false, message: 'Command type is required' }
+      return { ok: false, code: 'COMMAND_TYPE_REQUIRED', message: 'Command type is required' }
     }
 
     const editorBridge = editorRef.value
     if (!editorBridge) {
-      return { ok: false, message: 'Editor bridge is not ready' }
+      return { ok: false, code: 'EDITOR_NOT_READY', message: 'Editor bridge is not ready' }
     }
 
     const payload =
@@ -77,7 +85,11 @@ export const useAgentPolling = ({
     const runEditorMethod = (methodName, ...args) => {
       const method = editorBridge?.[methodName]
       if (typeof method !== 'function') {
-        return { ok: false, message: `Unsupported editor method: ${methodName}` }
+        return {
+          ok: false,
+          code: 'UNSUPPORTED_EDITOR_METHOD',
+          message: `Unsupported editor method: ${methodName}`
+        }
       }
       const result = method(...args)
       if (
@@ -113,12 +125,16 @@ export const useAgentPolling = ({
     if (type === 'focus_comment') {
       const commentId = resolveCommentId(commandPayload?.payload)
       if (!commentId) {
-        return { ok: false, message: 'focus_comment requires payload.commentId or payload.id' }
+        return {
+          ok: false,
+          code: 'FOCUS_COMMENT_ID_REQUIRED',
+          message: 'focus_comment requires payload.commentId or payload.id'
+        }
       }
       return runEditorMethod('focusComment', commentId)
     }
 
-    return { ok: false, message: `Unsupported command type: ${type}` }
+    return { ok: false, code: 'UNSUPPORTED_COMMAND_TYPE', message: `Unsupported command type: ${type}` }
   }
 
   const reportAgentCommandResult = async (commandId, result) => {
@@ -156,6 +172,7 @@ export const useAgentPolling = ({
       } catch (error) {
         executionResult = {
           ok: false,
+          code: 'COMMAND_EXECUTION_CRASH',
           message: error?.message || 'Command execution crashed'
         }
       }
