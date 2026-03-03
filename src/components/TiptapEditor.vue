@@ -1,352 +1,52 @@
 <template>
   <div :class="['editor-wrap', `theme-${theme}`, { readonly: readonly }]">
-    <div v-if="editor" :class="['toolbar', { readonly: readonly }]">
-      <div class="toolbar-group">
-        <span class="toolbar-label">Text</span>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('paragraph') }"
-          @click="editor.chain().focus().setParagraph().run()"
-        >
-          P
-        </button>
-        <button
-          v-for="level in headingLevels"
-          :key="level"
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('heading', { level }) }"
-          @click="editor.chain().focus().toggleHeading({ level }).run()"
-        >
-          H{{ level }}
-        </button>
-        <span class="toolbar-divider"></span>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('bold') }"
-          @click="editor.chain().focus().toggleBold().run()"
-        >
-          B
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('italic') }"
-          @click="editor.chain().focus().toggleItalic().run()"
-        >
-          I
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('underline') }"
-          @click="editor.chain().focus().toggleUnderline().run()"
-        >
-          U
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('strike') }"
-          @click="editor.chain().focus().toggleStrike().run()"
-        >
-          S
-        </button>
-      </div>
-
-      <div class="toolbar-group">
-        <span class="toolbar-label">Block</span>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('bulletList') }"
-          @click="editor.chain().focus().toggleBulletList().run()"
-        >
-          Bullet
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('orderedList') }"
-          @click="editor.chain().focus().toggleOrderedList().run()"
-        >
-          Number
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('taskList') }"
-          @click="editor.chain().focus().toggleTaskList().run()"
-        >
-          Task
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('blockquote') }"
-          @click="editor.chain().focus().toggleBlockquote().run()"
-        >
-          Quote
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('codeBlock') }"
-          @click="editor.chain().focus().toggleCodeBlock().run()"
-        >
-          Code
-        </button>
-        <button type="button" :disabled="readonly" @click="editor.chain().focus().setHorizontalRule().run()">
-          Rule
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('callout') }"
-          @click="insertCallout"
-        >
-          Callout
-        </button>
-      </div>
-
-      <div class="toolbar-group">
-        <span class="toolbar-label">Link</span>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('link') }"
-          @click="setLink"
-        >
-          Set
-        </button>
-        <button
-          type="button"
-          :disabled="readonly || !editor.isActive('link')"
-          @click="editor.chain().focus().unsetLink().run()"
-        >
-          Unset
-        </button>
-      </div>
-
-      <div class="toolbar-group">
-        <span class="toolbar-label">Align</span>
-        <button
-          v-for="align in alignments"
-          :key="align"
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive({ textAlign: align }) }"
-          @click="editor.chain().focus().setTextAlign(align).run()"
-        >
-          {{ align }}
-        </button>
-      </div>
-
-      <div class="toolbar-group">
-        <span class="toolbar-label">Mark</span>
-        <button
-          v-for="color in textColors"
-          :key="color.value"
-          type="button"
-          :disabled="readonly"
-          class="swatch"
-          :class="{ active: editor.isActive('textStyle', { color: color.value }) }"
-          :title="`Text ${color.label}`"
-          :aria-label="`Set text color ${color.label}`"
-          @click="editor.chain().focus().setColor(color.value).run()"
-        >
-          <span :style="{ backgroundColor: color.value }"></span>
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('highlight') }"
-          @click="editor.chain().focus().toggleHighlight({ color: highlightColor }).run()"
-        >
-          Highlight
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          :class="{ active: editor.isActive('comment') }"
-          @click="addComment"
-        >
-          Comment
-        </button>
-        <button
-          type="button"
-          :disabled="readonly"
-          @click="editor.chain().focus().unsetColor().unsetHighlight().run()"
-        >
-          Clear
-        </button>
-      </div>
-
-      <div class="toolbar-group">
-        <span class="toolbar-label">Table</span>
-        <button
-          type="button"
-          :disabled="readonly"
-          @click="editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()"
-        >
-          Insert
-        </button>
-      </div>
-
-      <div class="toolbar-group">
-        <span class="toolbar-label">Media</span>
-        <button type="button" :disabled="readonly" @click="triggerImageUpload">Image</button>
-        <button type="button" :disabled="readonly" @click="triggerVideoUpload">Video</button>
-        <button type="button" :disabled="readonly" @click="insertMath">Math</button>
-      </div>
-
-      <div class="toolbar-group toolbar-group-history">
-        <span class="toolbar-label">History</span>
-        <button
-          type="button"
-          :disabled="readonly || !editor.can().chain().focus().undo().run()"
-          @click="editor.chain().focus().undo().run()"
-        >
-          Undo
-        </button>
-        <button
-          type="button"
-          :disabled="readonly || !editor.can().chain().focus().redo().run()"
-          @click="editor.chain().focus().redo().run()"
-        >
-          Redo
-        </button>
-        <button type="button" :disabled="readonly" class="danger" @click="resetContent">Reset</button>
-      </div>
-    </div>
+    <EditorToolbar
+      :editor="editor"
+      :readonly="readonly"
+      :heading-levels="headingLevels"
+      :alignments="alignments"
+      :text-colors="textColors"
+      :highlight-color="highlightColor"
+      @set-link="setLink"
+      @insert-callout="insertCallout"
+      @add-comment="addComment"
+      @trigger-image-upload="triggerImageUpload"
+      @trigger-video-upload="triggerVideoUpload"
+      @insert-math="insertMath"
+      @reset-content="resetContent"
+    />
 
     <div class="editor-layout">
       <div class="editor-main-column">
-        <div
-          ref="editorCanvasRef"
-          :class="[
+        <EditorCanvas
+          :editor="editor"
+          :readonly="readonly"
+          :editor-metrics="editorMetrics"
+          :block-drag-ui="blockDragUi"
+          :table-ui="tableUi"
+          :set-canvas-ref="setEditorCanvasRef"
+          :canvas-class="[
             'editor-canvas',
             { 'block-dragging': blockDragUi.dragging },
             { 'table-active': tableUi.visible, 'table-menu-open': tableUi.rowMenuOpen || tableUi.colMenuOpen }
           ]"
-        >
-          <editor-content :editor="editor" class="editor-content" />
-
-          <template v-if="editor && blockDragUi.visible && !readonly">
-            <button
-              type="button"
-              class="block-drag-handle"
-              :class="{ dragging: blockDragUi.dragging }"
-              :style="{ top: `${blockDragUi.handleTop}px`, left: `${blockDragUi.handleLeft}px` }"
-              aria-label="Drag block"
-              @mousedown="onBlockHandleMouseDown"
-            >
-              ⋮⋮
-            </button>
-          </template>
-
-          <div
-            v-if="editor && blockDragUi.dragging"
-            class="block-drop-indicator"
-            :style="{ top: `${blockDragUi.indicatorTop}px` }"
-          ></div>
-
-          <template v-if="editor && tableUi.visible && !readonly">
-            <button
-              type="button"
-              class="table-axis-handle row"
-              :style="{ top: `${tableUi.rowHandleTop}px`, left: `${tableUi.rowHandleLeft}px` }"
-              aria-label="Row options"
-              @click="toggleTableAxisMenu('row')"
-            ></button>
-
-            <div
-              v-if="tableUi.rowMenuOpen"
-              class="table-axis-menu row"
-              :style="{ top: `${tableUi.rowMenuTop}px`, left: `${tableUi.rowMenuLeft}px` }"
-            >
-              <button type="button" @click="runTableAction('addRowBefore')">Insert row above</button>
-              <button type="button" @click="runTableAction('addRowAfter')">Insert row below</button>
-              <button type="button" class="danger" @click="runTableAction('deleteRow')">Delete row</button>
-            </div>
-
-            <button
-              type="button"
-              class="table-axis-handle col"
-              :style="{ top: `${tableUi.colHandleTop}px`, left: `${tableUi.colHandleLeft}px` }"
-              aria-label="Column options"
-              @click="toggleTableAxisMenu('col')"
-            ></button>
-
-            <div
-              v-if="tableUi.colMenuOpen"
-              class="table-axis-menu col"
-              :style="{ top: `${tableUi.colMenuTop}px`, left: `${tableUi.colMenuLeft}px` }"
-            >
-              <button type="button" @click="runTableAction('addColumnBefore')">Insert column left</button>
-              <button type="button" @click="runTableAction('addColumnAfter')">Insert column right</button>
-              <button type="button" class="danger" @click="runTableAction('deleteColumn')">Delete column</button>
-            </div>
-
-            <button
-              type="button"
-              class="table-edge-plus right"
-              :style="{ top: `${tableUi.rightTop}px`, left: `${tableUi.rightLeft}px` }"
-              aria-label="Add column"
-              @click="runTableAction('addColumnAfter')"
-            >
-              +
-            </button>
-
-            <button
-              type="button"
-              class="table-edge-plus bottom"
-              :style="{ top: `${tableUi.bottomTop}px`, left: `${tableUi.bottomLeft}px` }"
-              aria-label="Add row"
-              @click="runTableAction('addRowAfter')"
-            >
-              +
-            </button>
-          </template>
-        </div>
-
-        <div v-if="editor" class="editor-footer">
-          <span>Characters: {{ editorMetrics.characters }}</span>
-          <span>Words: {{ editorMetrics.words }}</span>
-          <span>{{ readonly ? 'Readonly mode' : 'Editing mode' }}</span>
-        </div>
+          @canvas-mousemove="handleEditorCanvasMouseMove"
+          @canvas-mouseleave="handleEditorCanvasMouseLeave"
+          @canvas-click="handleEditorCanvasClick"
+          @block-handle-mousedown="onBlockHandleMouseDown"
+          @table-axis-toggle="toggleTableAxisMenu"
+          @table-action="runTableAction"
+        />
       </div>
 
-      <aside v-if="editor" class="comment-sidebar">
-        <div class="comment-panel">
-          <div class="comment-panel-header">
-            <span>Comments · {{ commentItems.length }}</span>
-          </div>
-          <p v-if="commentItems.length === 0" class="comment-panel-empty">No comments yet</p>
-          <ul v-else class="comment-list">
-            <li
-              v-for="comment in commentItems"
-              :key="comment.id"
-              :class="['comment-item', { active: activeCommentId === comment.id }]"
-            >
-              <button type="button" class="comment-main" @click="focusComment(comment.id)">
-                <span class="comment-text">{{ comment.text || 'Untitled comment' }}</span>
-                <span class="comment-snippet">{{ comment.snippet || '(empty selection)' }}</span>
-              </button>
-              <button
-                type="button"
-                class="comment-remove"
-                :disabled="readonly"
-                @click="removeComment(comment.id)"
-              >
-                Remove
-              </button>
-            </li>
-          </ul>
-        </div>
-      </aside>
+      <CommentSidebar
+        v-if="editor"
+        :comment-items="commentItems"
+        :active-comment-id="activeCommentId"
+        :readonly="readonly"
+        @focus="focusComment"
+        @remove="removeComment"
+      />
     </div>
 
     <input
@@ -369,7 +69,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Node as TiptapNode, mergeAttributes } from '@tiptap/core'
-import { useEditor, EditorContent } from '@tiptap/vue-3'
+import { useEditor } from '@tiptap/vue-3'
 import StarterKit from '@tiptap/starter-kit'
 import Color from '@tiptap/extension-color'
 import Highlight from '@tiptap/extension-highlight'
@@ -395,6 +95,9 @@ import { useEditorMedia } from '../editor/useEditorMedia'
 import { useEditorTableUi } from '../editor/useEditorTableUi'
 import { useEditorBlockDrag } from '../editor/useEditorBlockDrag'
 import { useEditorDocumentActions } from '../editor/useEditorDocumentActions'
+import EditorToolbar from './TiptapEditor/EditorToolbar.vue'
+import EditorCanvas from './TiptapEditor/EditorCanvas.vue'
+import CommentSidebar from './TiptapEditor/CommentSidebar.vue'
 
 /**
  * 扩展 Image 节点:
@@ -531,6 +234,9 @@ const textColors = [
 const editorCanvasRef = ref(null)
 const imageInputRef = ref(null)
 const videoInputRef = ref(null)
+const setEditorCanvasRef = (element) => {
+  editorCanvasRef.value = element
+}
 
 const editorMetrics = ref({
   characters: 0,
@@ -799,17 +505,10 @@ const handleDocumentClick = (event) => {
 }
 
 onMounted(() => {
-  // 统一挂载窗口级与画布级监听。
+  // 统一挂载窗口级监听。
   window.addEventListener('resize', handleViewportChange)
   window.addEventListener('scroll', handleViewportChange, true)
   document.addEventListener('click', handleDocumentClick)
-  nextTick(() => {
-    if (editorCanvasRef.value) {
-      editorCanvasRef.value.addEventListener('mousemove', handleEditorCanvasMouseMove)
-      editorCanvasRef.value.addEventListener('mouseleave', handleEditorCanvasMouseLeave)
-      editorCanvasRef.value.addEventListener('click', handleEditorCanvasClick)
-    }
-  })
 })
 
 const {
@@ -869,11 +568,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', handleViewportChange)
   window.removeEventListener('scroll', handleViewportChange, true)
   document.removeEventListener('click', handleDocumentClick)
-  if (editorCanvasRef.value) {
-    editorCanvasRef.value.removeEventListener('mousemove', handleEditorCanvasMouseMove)
-    editorCanvasRef.value.removeEventListener('mouseleave', handleEditorCanvasMouseLeave)
-    editorCanvasRef.value.removeEventListener('click', handleEditorCanvasClick)
-  }
 })
 </script>
 
@@ -885,159 +579,12 @@ onBeforeUnmount(() => {
   overflow: visible;
 }
 
-.toolbar {
-  position: sticky;
-  top: 56px;
-  z-index: 10;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  padding: 8px 0 10px;
-  margin-bottom: 10px;
-  background: rgba(251, 251, 250, 0.9);
-  border-bottom: 1px solid #efefed;
-  backdrop-filter: blur(6px);
-}
-
-.toolbar.readonly {
-  opacity: 0.62;
-}
-
-.toolbar-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.toolbar-group-history {
-  margin-left: auto;
-}
-
-.toolbar-label {
-  color: #9b9a97;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  margin-right: 2px;
-}
-
-.toolbar-divider {
-  width: 1px;
-  height: 18px;
-  background: #e6e6e3;
-  margin: 0 4px;
-}
-
-.toolbar button {
-  padding: 5px 8px;
-  border: none;
-  background: transparent;
-  color: #585753;
-  border-radius: 6px;
-  cursor: pointer;
-  font-size: 12px;
-  line-height: 1;
-  text-transform: capitalize;
-}
-
-.toolbar button.active {
-  color: #2f3437;
-  background: #ececea;
-}
-
-.toolbar button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.toolbar button:hover:not(:disabled) {
-  background: #efefed;
-}
-
-.toolbar button.swatch {
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  padding: 0;
-}
-
-.toolbar button.swatch span {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.12);
-}
-
-.toolbar button.danger {
-  color: #a33a3a;
-}
-
-.editor-canvas {
-  position: relative;
-}
-
 .editor-layout {
   position: relative;
 }
 
 .editor-main-column {
   min-width: 0;
-}
-
-.comment-sidebar {
-  position: absolute;
-  top: 108px;
-  left: calc(100% + 16px);
-  width: 280px;
-  z-index: 14;
-}
-
-.editor-canvas.block-dragging {
-  cursor: grabbing;
-}
-
-.block-drag-handle {
-  position: absolute;
-  z-index: 9;
-  width: 22px;
-  height: 22px;
-  border: 1px solid #dfdfdc;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.96);
-  color: #84827d;
-  cursor: grab;
-  display: grid;
-  place-items: center;
-  line-height: 1;
-  font-size: 14px;
-  box-shadow: 0 6px 14px rgba(15, 15, 15, 0.08);
-}
-
-.block-drag-handle:hover {
-  background: #f3f3f1;
-  border-color: #d5d5d2;
-}
-
-.block-drag-handle.dragging {
-  cursor: grabbing;
-}
-
-.block-drop-indicator {
-  position: absolute;
-  z-index: 8;
-  left: 0;
-  right: 0;
-  height: 2px;
-  background: #2f3437;
-  border-radius: 999px;
-}
-
-:global(body.is-block-dragging) {
-  user-select: none;
-  cursor: grabbing;
 }
 
 :deep(.tiptap) {
@@ -1275,213 +822,7 @@ onBeforeUnmount(() => {
   padding: 0 1px;
 }
 
-.table-axis-handle {
-  position: absolute;
-  z-index: 7;
-  border: 2px solid #ffffff;
-  background: #8f8e89;
-  border-radius: 4px;
-  cursor: pointer;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease;
-}
-
-.table-axis-handle.row {
-  width: 6px;
-  height: 18px;
-}
-
-.table-axis-handle.col {
-  width: 18px;
-  height: 6px;
-}
-
-.editor-canvas.table-active:hover .table-axis-handle,
-.editor-canvas.table-menu-open .table-axis-handle {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.table-axis-menu {
-  position: absolute;
-  z-index: 8;
-  min-width: 154px;
-  border: 1px solid #e4e4e1;
-  border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 8px 26px rgba(15, 15, 15, 0.1);
-  padding: 4px;
-}
-
-.table-axis-menu button {
-  width: 100%;
-  border: none;
-  background: transparent;
-  color: #585753;
-  border-radius: 6px;
-  font-size: 12px;
-  text-align: left;
-  line-height: 1;
-  padding: 8px 9px;
-  cursor: pointer;
-}
-
-.table-axis-menu button:hover {
-  background: #f2f2f0;
-}
-
-.table-axis-menu button.danger {
-  color: #a33a3a;
-}
-
-.table-edge-plus {
-  position: absolute;
-  z-index: 7;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  border: 1px solid #d8d8d5;
-  background: #fff;
-  color: #56544f;
-  cursor: pointer;
-  line-height: 1;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 3px 10px rgba(15, 15, 15, 0.06);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms ease, background 120ms ease;
-}
-
-.editor-canvas.table-active:hover .table-edge-plus,
-.editor-canvas.table-menu-open .table-edge-plus {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-.table-edge-plus:hover {
-  background: #f2f2f0;
-}
-
 .media-input {
   display: none;
-}
-
-.editor-footer {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  border-top: 1px solid #efefed;
-  margin-top: 8px;
-  padding: 10px 0;
-  color: #7b7a76;
-  font-size: 12px;
-}
-
-.comment-panel {
-  border: 1px solid #ececea;
-  border-radius: 10px;
-  background: #fff;
-  padding: 10px;
-  max-height: calc(100vh - 140px);
-  overflow: auto;
-}
-
-.comment-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: #6d6b66;
-  font-size: 12px;
-  margin-bottom: 8px;
-}
-
-.comment-panel-empty {
-  margin: 0;
-  color: #9b9a97;
-  font-size: 12px;
-}
-
-.comment-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.comment-item {
-  display: flex;
-  align-items: stretch;
-  gap: 6px;
-  border: 1px solid #ebeae8;
-  border-radius: 8px;
-  background: #fff;
-  overflow: hidden;
-}
-
-.comment-item.active {
-  border-color: #d6b15f;
-  box-shadow: 0 0 0 1px rgba(214, 177, 95, 0.2);
-}
-
-.comment-main {
-  flex: 1 1 auto;
-  border: none;
-  background: transparent;
-  text-align: left;
-  padding: 8px 10px;
-  cursor: pointer;
-}
-
-.comment-main:hover {
-  background: #faf9f6;
-}
-
-.comment-text {
-  display: block;
-  font-size: 12px;
-  color: #37352f;
-  margin-bottom: 2px;
-}
-
-.comment-snippet {
-  display: block;
-  font-size: 12px;
-  color: #8b8a86;
-}
-
-.comment-remove {
-  flex: 0 0 auto;
-  border: none;
-  border-left: 1px solid #ebeae8;
-  background: transparent;
-  color: #a33a3a;
-  font-size: 12px;
-  padding: 0 10px;
-  cursor: pointer;
-}
-
-.comment-remove:hover:not(:disabled) {
-  background: #fff5f5;
-}
-
-.comment-remove:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-@media (max-width: 1440px) {
-  .comment-sidebar {
-    position: static;
-    width: auto;
-    z-index: auto;
-  }
-
-  .comment-panel {
-    max-height: none;
-  }
 }
 </style>
