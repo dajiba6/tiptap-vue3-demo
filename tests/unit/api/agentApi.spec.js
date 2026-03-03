@@ -56,4 +56,35 @@ describe('agentApi', () => {
       data: null
     })
   })
+
+  test('getCommandHistory passes query params and returns unified success result', async () => {
+    const payload = {
+      ok: true,
+      items: [],
+      summary: null
+    }
+    const fetchImpl = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => payload
+    })
+    const api = createAgentApi({ baseUrl: '/__shared-api/agent/command', fetchImpl })
+
+    const result = await api.getCommandHistory({
+      limit: 30,
+      status: 'failed',
+      type: 'jump_text',
+      includeStats: true
+    })
+
+    expect(fetchImpl).toHaveBeenCalledWith(
+      '/__shared-api/agent/command/history?limit=30&status=failed&type=jump_text&includeStats=1',
+      { method: 'GET' }
+    )
+    expect(result).toEqual({
+      ok: true,
+      message: '',
+      code: 'OK',
+      data: payload
+    })
+  })
 })

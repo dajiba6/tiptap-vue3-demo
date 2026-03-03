@@ -75,6 +75,24 @@ export const createAgentApi = ({
   baseUrl = '/__shared-api/agent/command',
   fetchImpl = typeof fetch === 'function' ? fetch : null
 } = {}) => {
+  const toHistoryQueryString = ({ limit, status, type, includeStats } = {}) => {
+    const params = new URLSearchParams()
+    if (Number.isFinite(Number(limit)) && Number(limit) > 0) {
+      params.set('limit', String(Number(limit)))
+    }
+    if (typeof status === 'string' && status.trim()) {
+      params.set('status', status.trim())
+    }
+    if (typeof type === 'string' && type.trim()) {
+      params.set('type', type.trim())
+    }
+    if (includeStats === true) {
+      params.set('includeStats', '1')
+    }
+    const queryString = params.toString()
+    return queryString ? `?${queryString}` : ''
+  }
+
   const submitCommand = ({ type, payload = {} } = {}) =>
     requestJson({
       fetchImpl,
@@ -113,9 +131,20 @@ export const createAgentApi = ({
       networkErrorCode: 'AGENT_COMMAND_RESULT_NETWORK_ERROR'
     })
 
+  const getCommandHistory = ({ limit = 20, status = '', type = '', includeStats = false } = {}) =>
+    requestJson({
+      fetchImpl,
+      url: `${baseUrl}/history${toHistoryQueryString({ limit, status, type, includeStats })}`,
+      init: {
+        method: 'GET'
+      },
+      networkErrorCode: 'AGENT_COMMAND_HISTORY_NETWORK_ERROR'
+    })
+
   return {
     submitCommand,
     pollCommand,
-    reportCommandResult
+    reportCommandResult,
+    getCommandHistory
   }
 }

@@ -9,7 +9,10 @@ const SHARED_MEDIA_INDEX_FILE = path.join(SHARED_DIR, 'media-index.json')
 const SHARED_AGENT_COMMAND_FILE = path.join(SHARED_DIR, 'agent-command-queue.json')
 const AGENT_DISPATCH_TIMEOUT_MS = 30 * 1000
 const AGENT_QUEUE_LIMIT = 500
+const AGENT_HISTORY_DEFAULT_LIMIT = 20
+const AGENT_HISTORY_MAX_LIMIT = 200
 const SAFE_CLIENT_ID_PATTERN = /^[A-Za-z0-9._:-]{1,80}$/
+const AGENT_STATUSES = new Set(['pending', 'dispatched', 'completed', 'failed'])
 const ALLOWED_AGENT_COMMAND_TYPES = new Set([
   'select_range',
   'scroll_to_selection',
@@ -157,6 +160,84 @@ const recycleExpiredDispatchedCommands = (store) => {
     return { changed: true, store: { commands: nextCommands } }
   }
   return { changed: false, store }
+}
+
+const parsePositiveInt = (value, fallback) => {
+  const parsed = Number.parseInt(String(value ?? ''), 10)
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallback
+  }
+  return parsed
+}
+
+const normalizeHistoryLimit = (value) => {
+  const limit = parsePositiveInt(value, AGENT_HISTORY_DEFAULT_LIMIT)
+  return Math.min(limit, AGENT_HISTORY_MAX_LIMIT)
+}
+
+const normalizeBooleanQuery = (value) => {
+  const raw = String(value ?? '').trim().toLowerCase()
+  return raw === '1' || raw === 'true' || raw === 'yes'
+}
+
+const buildCommandHistory = (store, { limit, status, type, includeStats }) => {
+  const commands = Array.isArray(store?.commands) ? store.commands : []
+
+  const filtered = commands
+    .filter((command) => {
+      if (status && command.status !== status) {
+        return false
+      }
+      if (type && command.type !== type) {
+        return false
+      }
+      return true
+    })
+    .sort((left, right) => Number(right.createdAt || 0) - Number(left.createdAt || 0))
+
+  const items = filtered.slice(0, limit).map((command) => ({
+    id: command.id,
+    type: command.type,
+    status: command.status,
+    createdAt: command.createdAt,
+    claimedAt: command.claimedAt || null,
+    claimedBy: command.claimedBy || null,
+    completedAt: command.completedAt || null,
+    result: command.result || null
+  }))
+
+  if (!includeStats) {
+    return { items, summary: null }
+  }
+
+  const byStatus = {
+    pending: 0,
+    dispatched: 0,
+    completed: 0,
+    failed: 0
+  }
+  const failedByMessage = {}
+  filtered.forEach((command) => {
+    if (AGENT_STATUSES.has(command.status)) {
+      byStatus[command.status] += 1
+    }
+    if (command.status === 'failed') {
+      const reason =
+        typeof command?.result?.message === 'string' && command.result.message.trim()
+          ? command.result.message.trim().slice(0, 120)
+          : 'unknown'
+      failedByMessage[reason] = (failedByMessage[reason] || 0) + 1
+    }
+  })
+
+  return {
+    items,
+    summary: {
+      total: filtered.length,
+      byStatus,
+      failedByMessage
+    }
+  }
 }
 
 module.exports = defineConfig({
@@ -412,6 +493,39 @@ module.exports = defineConfig({
           }
           res.status(400).json({ ok: false, message: 'Invalid result payload' })
         }
+      })
+
+      app.get('/__shared-api/agent/command/history', (req, res) => {
+        const status = String(req.query?.status || '')
+          .trim()
+          .toLowerCase()
+        if (status && !AGENT_STATUSES.has(status)) {
+          res.status(400).json({ ok: false, message: 'Invalid status query' })
+          return
+        }
+
+        const type = normalizeAgentType(req.query?.type)
+        if (type && !ALLOWED_AGENT_COMMAND_TYPES.has(type)) {
+          res.status(400).json({ ok: false, message: 'Invalid type query' })
+          return
+        }
+
+        const limit = normalizeHistoryLimit(req.query?.limit)
+        const includeStats = normalizeBooleanQuery(req.query?.includeStats)
+        const store = readAgentCommandStore()
+        const history = buildCommandHistory(store, { limit, status, type, includeStats })
+
+        res.json({
+          ok: true,
+          items: history.items,
+          summary: history.summary,
+          query: {
+            limit,
+            status: status || null,
+            type: type || null,
+            includeStats
+          }
+        })
       })
 
       return middlewares
