@@ -393,6 +393,8 @@ import { useEditorCommands } from '../editor/useEditorCommands'
 import { useEditorPersistence } from '../editor/useEditorPersistence'
 import { useEditorComments } from '../editor/useEditorComments'
 import { useEditorMedia } from '../editor/useEditorMedia'
+import { useEditorTableUi } from '../editor/useEditorTableUi'
+import { useEditorBlockDrag } from '../editor/useEditorBlockDrag'
 
 /**
  * 扩展 Image 节点:
@@ -535,35 +537,6 @@ const normalizeCalloutType = (value) => {
 const editorCanvasRef = ref(null)
 const imageInputRef = ref(null)
 const videoInputRef = ref(null)
-// 表格浮层相关定位数据（行/列按钮与菜单）。
-const tableUi = ref({
-  visible: false,
-  rowHandleTop: 0,
-  rowHandleLeft: 0,
-  colHandleTop: 0,
-  colHandleLeft: 0,
-  rowMenuTop: 0,
-  rowMenuLeft: 0,
-  colMenuTop: 0,
-  colMenuLeft: 0,
-  rowMenuOpen: false,
-  colMenuOpen: false,
-  rightTop: 0,
-  rightLeft: 0,
-  bottomTop: 0,
-  bottomLeft: 0
-})
-
-// 块拖拽相关状态（手柄、指示线、源/目标索引）。
-const blockDragUi = ref({
-  visible: false,
-  dragging: false,
-  sourceIndex: -1,
-  targetInsertionIndex: -1,
-  handleTop: 0,
-  handleLeft: -26,
-  indicatorTop: 0
-})
 
 const editorMetrics = ref({
   characters: 0,
@@ -629,403 +602,38 @@ const updateMetrics = (instance) => {
   }
 }
 
-// ===== 表格浮层控制 =====
-const hideTableControls = () => {
-  tableUi.value.visible = false
-  tableUi.value.rowMenuOpen = false
-  tableUi.value.colMenuOpen = false
-}
-
-const closeTableAxisMenus = () => {
-  tableUi.value.rowMenuOpen = false
-  tableUi.value.colMenuOpen = false
-}
-
-// 获取 tiptap 实际可编辑根节点，用于所有 DOM 定位计算。
-const getEditorRootElement = () => {
-  const canvasElement = editorCanvasRef.value
-  if (!canvasElement) {
-    return null
-  }
-  return canvasElement.querySelector('.tiptap')
-}
-
-const isScrollableElement = (element) => {
-  if (!element || typeof window === 'undefined') {
-    return false
-  }
-  const style = window.getComputedStyle(element)
-  const overflowY = style?.overflowY || ''
-  return /(auto|scroll|overlay)/.test(overflowY) && element.scrollHeight > element.clientHeight + 1
-}
-
-const getScrollContainer = () => {
-  let current = editorCanvasRef.value?.parentElement || null
-  while (current) {
-    if (isScrollableElement(current)) {
-      return current
-    }
-    current = current.parentElement
-  }
-  return window
-}
-
-// 仅取顶层 block（用于块拖拽排序，避免嵌套列表误算）。
-const getTopLevelBlocks = () => {
-  const editorRoot = getEditorRootElement()
-  if (!editorRoot) {
-    return []
-  }
-  return Array.from(editorRoot.children).filter(
-    (childElement) => childElement.nodeType === window.Node.ELEMENT_NODE
-  )
-}
-
-// ===== 块拖拽（顶层 block 重排）=====
-const hideBlockHandle = () => {
-  if (blockDragUi.value.dragging) {
-    return
-  }
-  blockDragUi.value.visible = false
-  blockDragUi.value.sourceIndex = -1
-}
-
-const setBlockHandleByIndex = (blockIndex) => {
-  const blockElements = getTopLevelBlocks()
-  const blockElement = blockElements[blockIndex]
-  const canvasElement = editorCanvasRef.value
-
-  if (!blockElement || !canvasElement) {
-    hideBlockHandle()
-    return
-  }
-
-  const canvasRect = canvasElement.getBoundingClientRect()
-  const blockRect = blockElement.getBoundingClientRect()
-
-  blockDragUi.value.visible = true
-  blockDragUi.value.sourceIndex = blockIndex
-  blockDragUi.value.handleTop = blockRect.top - canvasRect.top + blockRect.height / 2 - 11
-  blockDragUi.value.handleLeft = 4
-}
-
-const findTopLevelBlockByTarget = (target) => {
-  const editorRoot = getEditorRootElement()
-  if (!editorRoot || !target) {
-    return null
-  }
-
-  const elementTarget =
-    target.nodeType === window.Node.TEXT_NODE ? target.parentElement : target
-
-  if (!elementTarget || typeof elementTarget.closest !== 'function') {
-    return null
-  }
-
-  let current = elementTarget
-  while (current && current !== editorRoot) {
-    if (current.parentElement === editorRoot) {
-      return current
-    }
-    current = current.parentElement
-  }
-
-  return null
-}
-
-const moveTopLevelBlock = (fromIndex, toIndex) => {
-  if (!editor.value) {
-    return false
-  }
-
-  const currentDoc = editor.value.getJSON()
-  if (!Array.isArray(currentDoc.content) || currentDoc.content.length <= 1) {
-    return false
-  }
-
-  const totalBlocks = currentDoc.content.length
-  const boundedFrom = Math.max(0, Math.min(fromIndex, totalBlocks - 1))
-  const boundedTo = Math.max(0, Math.min(toIndex, totalBlocks - 1))
-
-  if (boundedFrom === boundedTo) {
-    return false
-  }
-
-  // 直接重排 doc.content，再 setContent 回写。
-  const nextContent = [...currentDoc.content]
-  const [movedNode] = nextContent.splice(boundedFrom, 1)
-  if (!movedNode) {
-    return false
-  }
-  nextContent.splice(boundedTo, 0, movedNode)
-
-  editor.value.commands.setContent(
-    {
-      ...currentDoc,
-      content: nextContent
-    },
-    false
-  )
-  persistContent(editor.value)
-  return true
-}
-
-// 根据“插入点索引”计算拖拽指示线的纵向位置。
-const updateBlockDropIndicator = (insertionIndex) => {
-  const blockElements = getTopLevelBlocks()
-  const canvasElement = editorCanvasRef.value
-
-  if (!canvasElement || blockElements.length === 0) {
-    return
-  }
-
-  const canvasRect = canvasElement.getBoundingClientRect()
-  const safeInsertion = Math.max(0, Math.min(insertionIndex, blockElements.length))
-
-  let indicatorTop = 0
-  if (safeInsertion === 0) {
-    indicatorTop = blockElements[0].getBoundingClientRect().top - canvasRect.top
-  } else if (safeInsertion >= blockElements.length) {
-    indicatorTop =
-      blockElements[blockElements.length - 1].getBoundingClientRect().bottom - canvasRect.top
-  } else {
-    indicatorTop = blockElements[safeInsertion].getBoundingClientRect().top - canvasRect.top
-  }
-
-  blockDragUi.value.indicatorTop = indicatorTop
-  blockDragUi.value.targetInsertionIndex = safeInsertion
-}
-
-// 通过鼠标 Y 坐标推断插入点索引。
-const getInsertionIndexByPointer = (clientY) => {
-  const blockElements = getTopLevelBlocks()
-  if (blockElements.length === 0) {
-    return -1
-  }
-
-  for (let index = 0; index < blockElements.length; index += 1) {
-    const rect = blockElements[index].getBoundingClientRect()
-    if (clientY < rect.top + rect.height / 2) {
-      return index
-    }
-  }
-
-  return blockElements.length
-}
-
-const onBlockDragMouseMove = (event) => {
-  if (!blockDragUi.value.dragging) {
-    return
-  }
-  const insertionIndex = getInsertionIndexByPointer(event.clientY)
-  if (insertionIndex >= 0) {
-    updateBlockDropIndicator(insertionIndex)
-  }
-}
-
-// 结束拖拽: 负责清理事件与最终落位。
-const endBlockDrag = (applyMove = true) => {
-  if (!blockDragUi.value.dragging) {
-    return
-  }
-
-  document.removeEventListener('mousemove', onBlockDragMouseMove)
-  document.removeEventListener('mouseup', onBlockDragMouseUp)
-  document.body.classList.remove('is-block-dragging')
-
-  const fromIndex = blockDragUi.value.sourceIndex
-  const insertionIndex = blockDragUi.value.targetInsertionIndex
-  blockDragUi.value.dragging = false
-
-  if (applyMove && fromIndex >= 0 && insertionIndex >= 0) {
-    let targetIndex = insertionIndex
-    if (targetIndex > fromIndex) {
-      targetIndex -= 1
-    }
-    const moved = moveTopLevelBlock(fromIndex, targetIndex)
-    if (moved) {
-      notifySaveState('saved', 'Block moved')
-      nextTick(() => setBlockHandleByIndex(targetIndex))
-      return
-    }
-  }
-
-  hideBlockHandle()
-}
-
-function onBlockDragMouseUp() {
-  endBlockDrag(true)
-}
-
-// 拖拽开始: 仅允许左键，readonly 下禁用。
-const onBlockHandleMouseDown = (event) => {
-  if (props.readonly || !editor.value || event.button !== 0) {
-    return
-  }
-
-  event.preventDefault()
-  event.stopPropagation()
-
-  const blockElements = getTopLevelBlocks()
-  const sourceIndex = blockDragUi.value.sourceIndex
-  if (sourceIndex < 0 || sourceIndex >= blockElements.length) {
-    return
-  }
-
-  blockDragUi.value.dragging = true
-  blockDragUi.value.targetInsertionIndex = sourceIndex
-  updateBlockDropIndicator(sourceIndex)
-  document.body.classList.add('is-block-dragging')
-  document.addEventListener('mousemove', onBlockDragMouseMove)
-  document.addEventListener('mouseup', onBlockDragMouseUp)
-}
-
-const handleEditorCanvasMouseMove = (event) => {
-  if (props.readonly || blockDragUi.value.dragging) {
-    return
-  }
-
-  if (event.target?.closest?.('.block-drag-handle')) {
-    return
-  }
-
-  const blockElement = findTopLevelBlockByTarget(event.target)
-  if (!blockElement) {
-    // 鼠标仍在画布内时保持手柄，避免跨文本节点出现闪烁。
-    return
-  }
-
-  const blockElements = getTopLevelBlocks()
-  const blockIndex = blockElements.indexOf(blockElement)
-  if (blockIndex === -1) {
-    hideBlockHandle()
-    return
-  }
-
-  setBlockHandleByIndex(blockIndex)
-}
-
-const handleEditorCanvasMouseLeave = () => {
-  hideBlockHandle()
-}
-
-// 当前选区所在单元格定位（表格浮层锚点）。
-const findActiveCellElement = (instance) => {
-  if (!instance || !instance.isActive('table')) {
-    return null
-  }
-
-  const pos = instance.state.selection.from
-  const domAtPos = instance.view.domAtPos(pos)
-  const rawNode = domAtPos.node
-  const elementNode = rawNode?.nodeType === window.Node.TEXT_NODE ? rawNode.parentElement : rawNode
-
-  if (!elementNode || typeof elementNode.closest !== 'function') {
-    return null
-  }
-
-  const cell = elementNode.closest('td,th')
-  return cell || null
-}
-
-const findActiveTableElement = (instance) => {
-  const cell = findActiveCellElement(instance)
-  if (!cell) {
-    return null
-  }
-
-  if (typeof cell.closest !== 'function') {
-    return null
-  }
-
-  const table = cell.closest('table')
-  if (!table) {
-    return null
-  }
-
-  return table
-}
-
-// 根据当前选中单元格动态计算表格浮层坐标。
-const updateTableControls = (instance) => {
-  if (!instance || props.readonly || !editorCanvasRef.value) {
-    hideTableControls()
-    return
-  }
-
-  const tableElement = findActiveTableElement(instance)
-  const activeCell = findActiveCellElement(instance)
-
-  if (!tableElement || !activeCell) {
-    hideTableControls()
-    return
-  }
-
-  const activeRow = activeCell.parentElement
-  const activeRowIndex = activeRow ? activeRow.rowIndex : -1
-  const activeColIndex = activeCell.cellIndex
-
-  if (activeRowIndex < 0 || activeColIndex < 0) {
-    hideTableControls()
-    return
-  }
-
-  const activeColCell = tableElement.rows?.[0]?.cells?.[activeColIndex] || activeCell
-
-  if (!activeColCell) {
-    hideTableControls()
-    return
-  }
-
-  const canvasRect = editorCanvasRef.value.getBoundingClientRect()
-  const tableRect = tableElement.getBoundingClientRect()
-  const rowRect = activeRow.getBoundingClientRect()
-  const colRect = activeColCell.getBoundingClientRect()
-
-  if (!tableRect.width || !tableRect.height) {
-    hideTableControls()
-    return
-  }
-
-  const previousRowMenuOpen = tableUi.value.rowMenuOpen
-  const previousColMenuOpen = tableUi.value.colMenuOpen
-  const clamp = (value, min, max) => Math.max(min, Math.min(max, value))
-  const canvasWidth = canvasRect.width
-  const canvasHeight = canvasRect.height
-  const rowMenuWidth = 164
-  const colMenuWidth = 168
-
-  tableUi.value = {
-    visible: true,
-    rowHandleTop: clamp(rowRect.top - canvasRect.top + rowRect.height / 2 - 9, 4, canvasHeight - 24),
-    rowHandleLeft: clamp(tableRect.left - canvasRect.left - 4, 2, canvasWidth - 10),
-    colHandleTop: clamp(tableRect.top - canvasRect.top - 4, 2, canvasHeight - 10),
-    colHandleLeft: clamp(colRect.left - canvasRect.left + colRect.width / 2 - 9, 4, canvasWidth - 24),
-    rowMenuTop: clamp(rowRect.top - canvasRect.top + rowRect.height / 2 - 50, 4, canvasHeight - 120),
-    rowMenuLeft: clamp(tableRect.left - canvasRect.left - 178, 4, canvasWidth - rowMenuWidth),
-    colMenuTop: clamp(tableRect.top - canvasRect.top + 14, 4, canvasHeight - 120),
-    colMenuLeft: clamp(colRect.left - canvasRect.left + colRect.width / 2 + 18, 4, canvasWidth - colMenuWidth),
-    rowMenuOpen: previousRowMenuOpen,
-    colMenuOpen: previousColMenuOpen,
-    rightTop: clamp(tableRect.top - canvasRect.top + tableRect.height / 2 - 8, 4, canvasHeight - 20),
-    rightLeft: clamp(tableRect.right - canvasRect.left + 8, 4, canvasWidth - 20),
-    bottomTop: clamp(tableRect.bottom - canvasRect.top + 8, 4, canvasHeight - 20),
-    bottomLeft: clamp(tableRect.left - canvasRect.left + tableRect.width / 2 - 8, 4, canvasWidth - 20)
-  }
-}
-
-const toggleTableAxisMenu = (axis) => {
-  if (axis === 'row') {
-    tableUi.value.rowMenuOpen = !tableUi.value.rowMenuOpen
-    tableUi.value.colMenuOpen = false
-    return
-  }
-
-  tableUi.value.colMenuOpen = !tableUi.value.colMenuOpen
-  tableUi.value.rowMenuOpen = false
-}
-
 let editor = null
+
+const {
+  tableUi,
+  hideTableControls,
+  updateTableControls,
+  toggleTableAxisMenu,
+  runTableAction,
+  handleTableDocumentClick
+} = useEditorTableUi({
+  getEditor: () => editor?.value || null,
+  editorCanvasRef,
+  isReadonly: () => props.readonly,
+  defer: (callback) => nextTick(callback)
+})
+
+const {
+  blockDragUi,
+  getScrollContainer,
+  hideBlockHandle,
+  endBlockDrag,
+  onBlockHandleMouseDown,
+  handleEditorCanvasMouseMove,
+  handleEditorCanvasMouseLeave
+} = useEditorBlockDrag({
+  getEditor: () => editor?.value || null,
+  editorCanvasRef,
+  isReadonly: () => props.readonly,
+  persistContent: (instance) => persistContent(instance),
+  notifySaveState,
+  defer: (callback) => nextTick(callback)
+})
 
 const {
   clearPersistTimer,
@@ -1193,19 +801,7 @@ const handleEditorCanvasClick = (event) => {
 
 // 点击画布外区域时关闭表格菜单，避免悬浮菜单残留。
 const handleDocumentClick = (event) => {
-  if (!editorCanvasRef.value || !tableUi.value.visible) {
-    return
-  }
-
-  if (!editorCanvasRef.value.contains(event.target)) {
-    closeTableAxisMenus()
-    return
-  }
-
-  const clickedMenuButton = event.target.closest('.table-axis-handle,.table-axis-menu')
-  if (!clickedMenuButton) {
-    closeTableAxisMenus()
-  }
+  handleTableDocumentClick(event)
 }
 
 onMounted(() => {
@@ -1345,32 +941,6 @@ const {
   setActiveCommentId,
   getScrollContainer
 })
-
-const runTableAction = (action) => {
-  if (!editor.value || props.readonly || !editor.value.isActive('table')) {
-    return
-  }
-
-  const chain = editor.value.chain().focus()
-  const actionMap = {
-    addRowBefore: () => chain.addRowBefore().run(),
-    addRowAfter: () => chain.addRowAfter().run(),
-    deleteRow: () => chain.deleteRow().run(),
-    addColumnBefore: () => chain.addColumnBefore().run(),
-    addColumnAfter: () => chain.addColumnAfter().run(),
-    deleteColumn: () => chain.deleteColumn().run(),
-    mergeCells: () => chain.mergeCells().run(),
-    splitCell: () => chain.splitCell().run(),
-    deleteTable: () => chain.deleteTable().run()
-  }
-
-  const handler = actionMap[action]
-  if (handler) {
-    handler()
-    closeTableAxisMenus()
-    nextTick(() => updateTableControls(editor.value))
-  }
-}
 
 // 恢复到默认内容，同时清理本地草稿。
 const resetContent = () => {
