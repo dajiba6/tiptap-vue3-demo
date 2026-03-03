@@ -388,18 +388,11 @@ import { MathExtension } from '@aarkue/tiptap-math-extension'
 import Callout, { CALLOUT_TYPES } from '../extensions/Callout'
 import Comment from '../extensions/Comment'
 import { detectMarkdownDowngrade } from './editor/markdownUtils'
-import {
-  hydrateDocumentMediaSources,
-  normalizeDocumentForStorage,
-  normalizeMediaResolverResult,
-  normalizeMediaUploadResult
-} from './editor/mediaDocumentUtils'
-import {
-  collectCommentItemsFromDoc,
-  COMMENT_MARK_NAME,
-  generateCommentId,
-  normalizeCommentText
-} from './editor/commentUtils'
+import { normalizeDocumentForStorage } from './editor/mediaDocumentUtils'
+import { useEditorCommands } from '../editor/useEditorCommands'
+import { useEditorPersistence } from '../editor/useEditorPersistence'
+import { useEditorComments } from '../editor/useEditorComments'
+import { useEditorMedia } from '../editor/useEditorMedia'
 
 /**
  * 扩展 Image 节点:
@@ -519,6 +512,8 @@ const STORAGE_KEY = 'tiptap-demo-week-2-doc'
 const toBytes = (mbValue) => Math.max(1, Number(mbValue) || 1) * 1024 * 1024
 const imageMaxBytes = computed(() => toBytes(props.imageMaxMb))
 const videoMaxBytes = computed(() => toBytes(props.videoMaxMb))
+const imageMaxMb = computed(() => Math.max(1, Number(props.imageMaxMb) || 1))
+const videoMaxMb = computed(() => Math.max(1, Number(props.videoMaxMb) || 1))
 const headingLevels = [1, 2, 3, 4, 5, 6]
 const alignments = ['left', 'center', 'right', 'justify']
 const highlightColor = '#fef08a'
@@ -574,12 +569,6 @@ const editorMetrics = ref({
   characters: 0,
   words: 0
 })
-// 评论侧栏数据和当前激活评论。
-const commentItems = ref([])
-const activeCommentId = ref('')
-
-// autosave 去抖定时器。
-let persistTimer = null
 
 const defaultContent = {
   type: 'doc',
@@ -616,37 +605,6 @@ const notifyMediaUpload = (payload) => {
   }
 }
 
-// 从编辑器文档中提取评论列表，供侧栏渲染。
-const collectCommentItems = (instance) => collectCommentItemsFromDoc(instance?.state?.doc)
-
-// 每次更新后刷新侧栏列表，避免侧栏展示和正文 mark 脱节。
-const refreshCommentItems = (instance) => {
-  const items = collectCommentItems(instance)
-  commentItems.value = items
-  if (!items.some((item) => item.id === activeCommentId.value)) {
-    activeCommentId.value = ''
-  }
-}
-
-// 监听选区变化，自动高亮当前选中的评论项。
-const syncActiveCommentFromSelection = (instance) => {
-  if (!instance) {
-    return
-  }
-
-  const attrs = instance.getAttributes(COMMENT_MARK_NAME)
-  const commentId = String(attrs?.commentId || '').trim()
-
-  if (commentId && commentItems.value.some((item) => item.id === commentId)) {
-    activeCommentId.value = commentId
-    return
-  }
-
-  if (!instance.isActive(COMMENT_MARK_NAME)) {
-    activeCommentId.value = ''
-  }
-}
-
 // 输出统一 change payload，供父组件做共享同步和导出缓存。
 const notifyChange = (instance) => {
   const serializableJson = normalizeDocumentForStorage(instance.getJSON())
@@ -669,40 +627,6 @@ const updateMetrics = (instance) => {
     characters: characterCountStorage.characters(),
     words: characterCountStorage.words()
   }
-}
-
-// 初始化内容来源优先级: 外部传入 > 本地草稿 > 内置默认文档。
-const resolveInitialDocument = () => {
-  try {
-    if (props.initialContent !== null) {
-      if (props.contentType === 'markdown' && typeof props.initialContent === 'string') {
-        notifySaveState('ready', 'Loaded initial markdown')
-        return { content: props.initialContent, contentType: 'markdown' }
-      }
-
-      if (props.contentType === 'json' && typeof props.initialContent === 'object') {
-        notifySaveState('ready', 'Loaded initial JSON')
-        return { content: props.initialContent, contentType: 'json' }
-      }
-    }
-
-    const savedRaw = localStorage.getItem(STORAGE_KEY)
-    if (!savedRaw) {
-      notifySaveState('ready', 'Ready')
-      return { content: defaultContent, contentType: 'json' }
-    }
-
-    const parsed = JSON.parse(savedRaw)
-    if (parsed && parsed.type === 'doc') {
-      notifySaveState('saved', 'Recovered local draft')
-      return { content: parsed, contentType: 'json' }
-    }
-  } catch (error) {
-    notifySaveState('error', 'Invalid local draft, loaded default')
-  }
-
-  notifySaveState('ready', 'Ready')
-  return { content: defaultContent, contentType: 'json' }
 }
 
 // ===== 表格浮层控制 =====
@@ -744,65 +668,6 @@ const getScrollContainer = () => {
     current = current.parentElement
   }
   return window
-}
-
-const smoothScrollToEditorPosition = (instance, position, options = {}) => {
-  if (!instance?.view || !Number.isInteger(position) || position < 0) {
-    return false
-  }
-
-  const docMaxPosition = getDocMaxPosition(instance)
-  if (docMaxPosition === null) {
-    return false
-  }
-  const safePosition = Math.max(0, Math.min(position, docMaxPosition))
-
-  let coords = null
-  try {
-    coords = instance.view.coordsAtPos(safePosition)
-  } catch (error) {
-    return false
-  }
-  if (!coords) {
-    return false
-  }
-
-  const behavior = options.behavior === 'auto' ? 'auto' : 'smooth'
-  const block = options.block === 'start' ? 'start' : options.block === 'end' ? 'end' : 'center'
-  const offset = Number.isFinite(Number(options.offset)) ? Number(options.offset) : 120
-  const scrollContainer = getScrollContainer()
-
-  if (scrollContainer === window) {
-    const viewportHeight = window.innerHeight || document.documentElement?.clientHeight || 0
-    let targetTop = window.scrollY + coords.top - offset
-    if (block === 'center') {
-      targetTop = window.scrollY + coords.top - viewportHeight / 2
-    } else if (block === 'end') {
-      targetTop = window.scrollY + coords.bottom - viewportHeight + offset
-    }
-    window.scrollTo({
-      top: Math.max(0, targetTop),
-      behavior
-    })
-    return true
-  }
-
-  const containerRect = scrollContainer.getBoundingClientRect()
-  const relativeTop = coords.top - containerRect.top + scrollContainer.scrollTop
-  const relativeBottom = coords.bottom - containerRect.top + scrollContainer.scrollTop
-  let targetTop = relativeTop - offset
-
-  if (block === 'center') {
-    targetTop = relativeTop - scrollContainer.clientHeight / 2
-  } else if (block === 'end') {
-    targetTop = relativeBottom - scrollContainer.clientHeight + offset
-  }
-
-  scrollContainer.scrollTo({
-    top: Math.max(0, targetTop),
-    behavior
-  })
-  return true
 }
 
 // 仅取顶层 block（用于块拖拽排序，避免嵌套列表误算）。
@@ -1160,65 +1025,65 @@ const toggleTableAxisMenu = (axis) => {
   tableUi.value.rowMenuOpen = false
 }
 
-// 统一持久化入口:
-// 1) 归一化 JSON
-// 2) 写入 localStorage
-// 3) 刷新统计与对外事件
-const persistContent = (instance) => {
-  try {
-    const serializableJson = normalizeDocumentForStorage(instance.getJSON())
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(serializableJson))
-    updateMetrics(instance)
-    notifyChange(instance)
-    notifySaveState('saved', `Saved ${new Date().toLocaleTimeString()}`)
-  } catch (error) {
-    const isQuota =
-      error?.name === 'QuotaExceededError' ||
-      error?.name === 'NS_ERROR_DOM_QUOTA_REACHED'
-    notifySaveState('error', isQuota ? 'Storage full, media too large' : 'Save failed')
-  }
-}
+let editor = null
 
-// fallback 上传策略: 无远端上传器时用 dataURL 本地兜底。
-const readFileAsDataUrl = (file) =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
-    reader.onerror = () => reject(new Error('read-failed'))
-    reader.readAsDataURL(file)
-  })
+const {
+  clearPersistTimer,
+  clearPersistedDraft,
+  resolveInitialDocument,
+  persistContent,
+  hydrateEditorMediaSources,
+  schedulePersist,
+  dispose: disposePersistence
+} = useEditorPersistence({
+  storageKey: STORAGE_KEY,
+  defaultContent,
+  initialContent: props.initialContent,
+  contentType: props.contentType,
+  serializeDoc: normalizeDocumentForStorage,
+  notifySaveState,
+  notifyChange,
+  updateMetrics,
+  updateTableControls,
+  mediaResolver: props.mediaResolver,
+  notifyMediaUpload
+})
 
-// 首次加载/导入后回填媒体可访问 URL。
-const hydrateEditorMediaSources = async (instance) => {
-  if (!instance || typeof props.mediaResolver !== 'function') {
-    return
-  }
+const {
+  commentItems,
+  activeCommentId,
+  setActiveCommentId,
+  refreshCommentItems,
+  syncActiveCommentFromSelection,
+  addComment,
+  removeComment,
+  handleCommentSpanClick
+} = useEditorComments({
+  getEditor: () => editor?.value || null,
+  isReadonly: () => props.readonly,
+  persistContent,
+  notifySaveState
+})
 
-  const hydratedResult = await hydrateDocumentMediaSources(instance.getJSON(), {
-    mediaResolver: props.mediaResolver,
-    onResolveError: ({ mediaType }) => {
-      notifyMediaUpload({
-        type: mediaType,
-        status: 'error',
-        name: '',
-        message: 'Media resolve failed'
-      })
-    }
-  })
-  if (hydratedResult.changed) {
-    instance.commands.setContent(hydratedResult.node)
-  }
-}
-
-// 输入期间去抖保存，降低频繁 setItem 带来的卡顿。
-const schedulePersist = (instance) => {
-  notifySaveState('saving', 'Saving...')
-  clearTimeout(persistTimer)
-  persistTimer = setTimeout(() => {
-    persistContent(instance)
-    updateTableControls(instance)
-  }, 260)
-}
+const {
+  triggerImageUpload,
+  triggerVideoUpload,
+  onImagePicked,
+  onVideoPicked
+} = useEditorMedia({
+  getEditor: () => editor?.value || null,
+  isReadonly: () => props.readonly,
+  imageInputRef,
+  videoInputRef,
+  imageMaxBytes,
+  videoMaxBytes,
+  imageMaxMb,
+  videoMaxMb,
+  mediaUploader: props.mediaUploader,
+  mediaResolver: props.mediaResolver,
+  notifyMediaUpload,
+  persistContent
+})
 
 const initialDocument = resolveInitialDocument()
 
@@ -1226,7 +1091,7 @@ const initialDocument = resolveInitialDocument()
 // - onCreate: 初始化统计、持久化、媒体回填
 // - onUpdate: 去抖保存 + 评论侧栏同步
 // - onSelectionUpdate: 表格浮层和评论激活态同步
-const editor = useEditor({
+editor = useEditor({
   content: initialDocument.content,
   contentType: initialDocument.contentType,
   editable: !props.readonly,
@@ -1323,14 +1188,7 @@ const handleViewportChange = () => {
 
 // 点击正文中的评论高亮片段时，同步右侧评论激活态。
 const handleEditorCanvasClick = (event) => {
-  const targetElement = event.target?.closest?.('span[data-comment-id]')
-  if (!targetElement) {
-    return
-  }
-  const commentId = String(targetElement.getAttribute('data-comment-id') || '').trim()
-  if (commentId) {
-    activeCommentId.value = commentId
-  }
+  handleCommentSpanClick(event)
 }
 
 // 点击画布外区域时关闭表格菜单，避免悬浮菜单残留。
@@ -1396,154 +1254,6 @@ const setLink = () => {
   }
 
   editor.value.chain().focus().extendMarkRange('link').setLink({ href: normalized }).run()
-}
-
-const triggerImageUpload = () => {
-  if (props.readonly) {
-    return
-  }
-  imageInputRef.value?.click()
-}
-
-const triggerVideoUpload = () => {
-  if (props.readonly) {
-    return
-  }
-  videoInputRef.value?.click()
-}
-
-// 上传抽象层:
-// - 优先走外部 mediaUploader/mediaResolver
-// - 无外部能力时回退 dataURL
-const uploadMedia = async (file, mediaType) => {
-  if (typeof props.mediaUploader === 'function') {
-    const rawUploadResult = await props.mediaUploader(file, { type: mediaType })
-    const uploadResult = normalizeMediaUploadResult(rawUploadResult)
-
-    if (!uploadResult.sourceRef && !uploadResult.displayUrl) {
-      throw new Error('upload-missing-reference')
-    }
-
-    let displayUrl = uploadResult.displayUrl || uploadResult.sourceRef
-    const sourceRef = uploadResult.sourceRef || displayUrl
-
-    if (
-      typeof props.mediaResolver === 'function' &&
-      sourceRef &&
-      (!displayUrl || displayUrl === sourceRef)
-    ) {
-      const resolved = await props.mediaResolver(sourceRef, { type: mediaType })
-      const resolvedUrl = normalizeMediaResolverResult(resolved)
-      if (resolvedUrl) {
-        displayUrl = resolvedUrl
-      }
-    }
-
-    return {
-      sourceRef,
-      displayUrl: displayUrl || sourceRef
-    }
-  }
-
-  const dataUrl = await readFileAsDataUrl(file)
-  return {
-    sourceRef: dataUrl,
-    displayUrl: dataUrl
-  }
-}
-
-// 图片选择后: 校验大小 -> 上传 -> 插入 -> 保存 -> 回调状态。
-const onImagePicked = async (event) => {
-  if (!editor.value || props.readonly) {
-    return
-  }
-
-  const file = event.target?.files?.[0]
-  if (!file) {
-    return
-  }
-
-  notifyMediaUpload({ type: 'image', status: 'uploading', name: file.name })
-  try {
-    if (file.size > imageMaxBytes.value) {
-      throw new Error('image-too-large')
-    }
-
-    const uploadResult = await uploadMedia(file, 'image')
-    editor.value
-      .chain()
-      .focus()
-      .setImage({
-        src: uploadResult.displayUrl,
-        sourceRef: uploadResult.sourceRef,
-        alt: file.name,
-        title: file.name
-      })
-      .run()
-    persistContent(editor.value)
-    notifyMediaUpload({ type: 'image', status: 'success', name: file.name })
-  } catch (error) {
-    notifyMediaUpload({
-      type: 'image',
-      status: 'error',
-      name: file.name,
-      message:
-        error?.message === 'image-too-large'
-          ? `Image exceeds ${props.imageMaxMb}MB limit`
-          : error?.message === 'upload-missing-reference'
-            ? 'Image upload response has no usable URL/reference'
-          : 'Image upload failed'
-    })
-  } finally {
-    event.target.value = ''
-  }
-}
-
-// 视频选择后: 校验大小 -> 上传 -> 插入 -> 保存 -> 回调状态。
-const onVideoPicked = async (event) => {
-  if (!editor.value || props.readonly) {
-    return
-  }
-
-  const file = event.target?.files?.[0]
-  if (!file) {
-    return
-  }
-
-  notifyMediaUpload({ type: 'video', status: 'uploading', name: file.name })
-  try {
-    if (file.size > videoMaxBytes.value) {
-      throw new Error('video-too-large')
-    }
-
-    const uploadResult = await uploadMedia(file, 'video')
-    editor.value
-      .chain()
-      .focus()
-      .setLocalVideo({
-        src: uploadResult.displayUrl,
-        sourceRef: uploadResult.sourceRef,
-        title: file.name,
-        mime: file.type || ''
-      })
-      .run()
-    persistContent(editor.value)
-    notifyMediaUpload({ type: 'video', status: 'success', name: file.name })
-  } catch (error) {
-    notifyMediaUpload({
-      type: 'video',
-      status: 'error',
-      name: file.name,
-      message:
-        error?.message === 'video-too-large'
-          ? `Video exceeds ${props.videoMaxMb}MB limit`
-          : error?.message === 'upload-missing-reference'
-            ? 'Video upload response has no usable URL/reference'
-          : 'Video upload failed'
-    })
-  } finally {
-    event.target.value = ''
-  }
 }
 
 const insertMath = () => {
@@ -1622,161 +1332,19 @@ const insertCallout = () => {
     .run()
 }
 
-// 评论入口:
-// - 有选区: 给选中文本打 comment mark
-// - 无选区但光标在 comment 上: 仅更新评论内容
-const addComment = () => {
-  if (!editor.value || props.readonly) {
-    return
-  }
-
-  const { empty, from, to } = editor.value.state.selection
-  const activeAttrs = editor.value.getAttributes(COMMENT_MARK_NAME) || {}
-  const defaultText = normalizeCommentText(activeAttrs.commentText)
-
-  if (empty && !editor.value.isActive(COMMENT_MARK_NAME)) {
-    notifySaveState('ready', 'Select text to add a comment')
-    return
-  }
-
-  const input = window.prompt('Comment', defaultText || 'Need follow-up')
-  if (input === null) {
-    return
-  }
-
-  const commentText = normalizeCommentText(input)
-  if (!commentText) {
-    return
-  }
-
-  const commentId = activeAttrs.commentId || generateCommentId()
-  const createdAt = activeAttrs.createdAt || new Date().toISOString()
-
-  if (empty && editor.value.isActive(COMMENT_MARK_NAME)) {
-    editor.value
-      .chain()
-      .focus()
-      .updateAttributes(COMMENT_MARK_NAME, {
-        commentId,
-        commentText,
-        createdAt
-      })
-      .run()
-  } else {
-    editor.value
-      .chain()
-      .focus()
-      .setTextSelection({ from, to })
-      .setComment({
-        commentId,
-        commentText,
-        createdAt
-      })
-      .run()
-  }
-
-  persistContent(editor.value)
-  refreshCommentItems(editor.value)
-  activeCommentId.value = commentId
-  notifySaveState('saved', 'Comment saved')
-}
-
-const toIntegerOrNull = (value) => {
-  const numberValue = Number(value)
-  if (!Number.isFinite(numberValue)) {
-    return null
-  }
-  return Math.trunc(numberValue)
-}
-
-const getDocMaxPosition = (instance) => {
-  const maxPosition = instance?.state?.doc?.content?.size
-  return Number.isInteger(maxPosition) && maxPosition >= 0 ? maxPosition : null
-}
-
-const normalizeSelectionRange = (instance, rangeLike) => {
-  const maxPosition = getDocMaxPosition(instance)
-  if (!instance || !rangeLike || maxPosition === null) {
-    return null
-  }
-
-  const rawFrom = toIntegerOrNull(rangeLike.from)
-  const rawTo = toIntegerOrNull(rangeLike.to)
-  if (rawFrom === null || rawTo === null) {
-    return null
-  }
-
-  const left = Math.min(rawFrom, rawTo)
-  const right = Math.max(rawFrom, rawTo)
-  const from = Math.max(0, Math.min(left, maxPosition))
-  const to = Math.max(0, Math.min(right, maxPosition))
-
-  return { from, to, maxPosition }
-}
-
-// 从侧栏点击评论时，将选区定位到该评论首段范围。
-const focusComment = (commentId) => {
-  if (!editor.value || !commentId) {
-    return { ok: false, message: 'Comment id is required' }
-  }
-
-  const target = commentItems.value.find((item) => item.id === commentId)
-  if (!target || !Array.isArray(target.ranges) || target.ranges.length === 0) {
-    return { ok: false, message: 'Comment not found' }
-  }
-
-  const firstRange = normalizeSelectionRange(editor.value, target.ranges[0])
-  if (!firstRange) {
-    return { ok: false, message: 'Invalid comment range' }
-  }
-
-  const executed = editor.value
-    .chain()
-    .focus()
-    .setTextSelection({ from: firstRange.from, to: firstRange.to })
-    .run()
-  if (!executed) {
-    return { ok: false, message: 'Focus comment command failed' }
-  }
-  const smoothScrolled = smoothScrollToEditorPosition(editor.value, firstRange.from)
-  if (!smoothScrolled) {
-    editor.value.commands.scrollIntoView()
-  }
-
-  activeCommentId.value = commentId
-  return {
-    ok: true,
-    data: {
-      commentId,
-      from: firstRange.from,
-      to: firstRange.to
-    }
-  }
-}
-
-// 删除评论只移除 mark，不改正文文本内容。
-const removeComment = (commentId) => {
-  if (!editor.value || props.readonly || !commentId) {
-    return
-  }
-
-  const target = commentItems.value.find((item) => item.id === commentId)
-  if (!target || !Array.isArray(target.ranges) || target.ranges.length === 0) {
-    return
-  }
-
-  const ranges = [...target.ranges].sort((a, b) => b.from - a.from)
-  const chain = editor.value.chain().focus()
-  ranges.forEach((range) => {
-    chain.setTextSelection({ from: range.from, to: range.to }).unsetComment()
-  })
-  chain.run()
-
-  persistContent(editor.value)
-  refreshCommentItems(editor.value)
-  syncActiveCommentFromSelection(editor.value)
-  notifySaveState('saved', 'Comment removed')
-}
+const {
+  focusComment,
+  selectRange,
+  scrollToSelection,
+  jumpToHeading,
+  jumpToText,
+  inspectTextNodes
+} = useEditorCommands({
+  editor,
+  commentItems,
+  setActiveCommentId,
+  getScrollContainer
+})
 
 const runTableAction = (action) => {
   if (!editor.value || props.readonly || !editor.value.isActive('table')) {
@@ -1810,304 +1378,14 @@ const resetContent = () => {
     return
   }
 
-  clearTimeout(persistTimer)
-  localStorage.removeItem(STORAGE_KEY)
+  clearPersistTimer()
+  clearPersistedDraft()
   editor.value.commands.setContent(defaultContent)
   persistContent(editor.value)
   refreshCommentItems(editor.value)
   syncActiveCommentFromSelection(editor.value)
   notifySaveState('ready', 'Reset to default content')
   hideTableControls()
-}
-
-const selectRange = (payload = {}) => {
-  if (!editor.value) {
-    return { ok: false, message: 'Editor is not ready' }
-  }
-
-  const normalizedRange = normalizeSelectionRange(editor.value, payload)
-  if (!normalizedRange) {
-    return { ok: false, message: 'Invalid selection payload, expected { from, to }' }
-  }
-
-  const executed = editor.value
-    .chain()
-    .focus()
-    .setTextSelection({ from: normalizedRange.from, to: normalizedRange.to })
-    .scrollIntoView()
-    .run()
-  if (!executed) {
-    return { ok: false, message: 'Select range command failed' }
-  }
-
-  return {
-    ok: true,
-    data: {
-      from: normalizedRange.from,
-      to: normalizedRange.to,
-      maxPosition: normalizedRange.maxPosition
-    }
-  }
-}
-
-const scrollToSelection = () => {
-  if (!editor.value) {
-    return { ok: false, message: 'Editor is not ready' }
-  }
-
-  const currentSelection = editor.value.state?.selection
-  const executed = editor.value.chain().focus().run()
-  if (!executed) {
-    return { ok: false, message: 'Scroll command failed' }
-  }
-  const smoothScrolled = smoothScrollToEditorPosition(editor.value, currentSelection?.from ?? 0)
-  if (!smoothScrolled) {
-    editor.value.commands.scrollIntoView()
-  }
-
-  return {
-    ok: true,
-    data: {
-      from: currentSelection?.from ?? null,
-      to: currentSelection?.to ?? null
-    }
-  }
-}
-
-const jumpToHeading = (payload = {}) => {
-  if (!editor.value) {
-    return { ok: false, message: 'Editor is not ready' }
-  }
-
-  const headingText = String(payload?.text || '')
-    .trim()
-    .toLowerCase()
-  if (!headingText) {
-    return { ok: false, message: 'Heading text is required' }
-  }
-
-  const headingLevel = toIntegerOrNull(payload?.level)
-  if (headingLevel !== null && (headingLevel < 1 || headingLevel > 6)) {
-    return { ok: false, message: 'Heading level must be between 1 and 6' }
-  }
-
-  const occurrenceRaw = toIntegerOrNull(payload?.occurrence)
-  const occurrence = occurrenceRaw !== null ? Math.max(1, occurrenceRaw) : 1
-  const smooth = payload?.smooth !== false
-  const matches = []
-
-  editor.value.state.doc.descendants((node, pos) => {
-    if (node.type.name !== 'heading') {
-      return
-    }
-
-    const nodeLevel = Number(node.attrs?.level || 0)
-    if (headingLevel !== null && nodeLevel !== headingLevel) {
-      return
-    }
-
-    const currentText = String(node.textContent || '')
-      .trim()
-      .toLowerCase()
-    if (currentText !== headingText) {
-      return
-    }
-
-    const from = pos + 1
-    const to = Math.max(from, pos + node.nodeSize - 1)
-    matches.push({
-      from,
-      to,
-      level: nodeLevel,
-      text: node.textContent || ''
-    })
-  })
-
-  const target = matches[occurrence - 1]
-  if (!target) {
-    return { ok: false, message: 'Heading not found' }
-  }
-
-  const executed = editor.value
-    .chain()
-    .focus()
-    .setTextSelection({ from: target.from, to: target.to })
-    .run()
-  if (!executed) {
-    return { ok: false, message: 'Jump heading command failed' }
-  }
-  if (smooth) {
-    const smoothScrolled = smoothScrollToEditorPosition(editor.value, target.from, {
-      behavior: 'smooth',
-      block: 'center',
-      offset: 108
-    })
-    if (!smoothScrolled) {
-      editor.value.commands.scrollIntoView()
-    }
-  } else {
-    editor.value.commands.scrollIntoView()
-  }
-
-  return {
-    ok: true,
-    data: {
-      ...target,
-      occurrence,
-      smooth,
-      totalMatches: matches.length
-    }
-  }
-}
-
-const jumpToText = (payload = {}) => {
-  if (!editor.value) {
-    return { ok: false, message: 'Editor is not ready' }
-  }
-
-  const queryRaw = String(payload?.text || '').trim()
-  if (!queryRaw) {
-    return { ok: false, message: 'Text query is required' }
-  }
-
-  const caseSensitive = payload?.caseSensitive === true
-  const occurrenceRaw = toIntegerOrNull(payload?.occurrence)
-  const occurrence = occurrenceRaw !== null ? Math.max(1, occurrenceRaw) : 1
-  const smooth = payload?.smooth !== false
-  const needle = caseSensitive ? queryRaw : queryRaw.toLowerCase()
-  const matches = []
-
-  editor.value.state.doc.descendants((node, pos) => {
-    if (!node?.isText || typeof node.text !== 'string' || node.text.length === 0) {
-      return
-    }
-
-    const rawText = node.text
-    const haystack = caseSensitive ? rawText : rawText.toLowerCase()
-    let searchStart = 0
-
-    while (searchStart <= haystack.length) {
-      const matchIndex = haystack.indexOf(needle, searchStart)
-      if (matchIndex === -1) {
-        break
-      }
-
-      const from = pos + matchIndex
-      const to = from + queryRaw.length
-      const snippetStart = Math.max(0, matchIndex - 20)
-      const snippetEnd = Math.min(rawText.length, matchIndex + queryRaw.length + 20)
-      matches.push({
-        from,
-        to,
-        snippet: rawText.slice(snippetStart, snippetEnd)
-      })
-
-      searchStart = matchIndex + Math.max(queryRaw.length, 1)
-    }
-  })
-
-  const target = matches[occurrence - 1]
-  if (!target) {
-    return { ok: false, message: 'Text not found' }
-  }
-
-  const executed = editor.value
-    .chain()
-    .focus()
-    .setTextSelection({ from: target.from, to: target.to })
-    .run()
-  if (!executed) {
-    return { ok: false, message: 'Jump text command failed' }
-  }
-
-  if (smooth) {
-    const smoothScrolled = smoothScrollToEditorPosition(editor.value, target.from, {
-      behavior: 'smooth',
-      block: 'center',
-      offset: 108
-    })
-    if (!smoothScrolled) {
-      editor.value.commands.scrollIntoView()
-    }
-  } else {
-    editor.value.commands.scrollIntoView()
-  }
-
-  return {
-    ok: true,
-    data: {
-      ...target,
-      text: queryRaw,
-      occurrence,
-      caseSensitive,
-      smooth,
-      totalMatches: matches.length
-    }
-  }
-}
-
-const inspectTextNodes = (payload = {}) => {
-  if (!editor.value) {
-    return { ok: false, message: 'Editor is not ready' }
-  }
-
-  const limitRaw = toIntegerOrNull(payload?.limit)
-  const limit = limitRaw !== null ? Math.max(1, Math.min(limitRaw, 500)) : 100
-  const includeMarks = payload?.includeMarks !== false
-  const queryRaw = String(payload?.query || '').trim()
-  const caseSensitive = payload?.caseSensitive === true
-  const query = caseSensitive ? queryRaw : queryRaw.toLowerCase()
-  const rows = []
-  let total = 0
-
-  editor.value.state.doc.descendants((node, pos) => {
-    if (!node?.isText || typeof node.text !== 'string' || node.text.length === 0) {
-      return
-    }
-
-    const text = node.text
-    if (query) {
-      const haystack = caseSensitive ? text : text.toLowerCase()
-      if (!haystack.includes(query)) {
-        return
-      }
-    }
-
-    total += 1
-    if (rows.length >= limit) {
-      return
-    }
-
-    const row = {
-      from: pos,
-      to: pos + text.length,
-      size: text.length,
-      text
-    }
-
-    if (includeMarks) {
-      row.marks = Array.isArray(node.marks)
-        ? node.marks.map((mark) => ({
-            name: mark?.type?.name || '',
-            attrs: mark?.attrs || {}
-          }))
-        : []
-    }
-
-    rows.push(row)
-  })
-
-  return {
-    ok: true,
-    data: {
-      total,
-      returned: rows.length,
-      limit,
-      query: queryRaw,
-      caseSensitive,
-      rows
-    }
-  }
 }
 
 // markdown 导入后需要重新走媒体回填与侧栏同步流程。
@@ -2177,7 +1455,7 @@ defineExpose({
 
 onBeforeUnmount(() => {
   // 卸载时必须清理所有监听和定时器，避免重复注册和内存泄漏。
-  clearTimeout(persistTimer)
+  disposePersistence()
   endBlockDrag(false)
   window.removeEventListener('resize', handleViewportChange)
   window.removeEventListener('scroll', handleViewportChange, true)
