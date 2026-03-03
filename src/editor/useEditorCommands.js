@@ -123,7 +123,13 @@ export const useEditorCommands = ({
     }
   }
 
-  const focusComment = (commentId) => {
+  const focusComment = (payload = {}) => {
+    const commentPayload =
+      typeof payload === 'string' ? { commentId: payload } : payload && typeof payload === 'object' ? payload : {}
+    const commentId = String(commentPayload.commentId || commentPayload.id || '').trim()
+    const select = commentPayload?.select !== false
+    const smooth = commentPayload?.smooth !== false
+
     if (!editor.value || !commentId) {
       return { ok: false, message: 'Comment id is required' }
     }
@@ -138,22 +144,33 @@ export const useEditorCommands = ({
       return { ok: false, message: 'Invalid comment range' }
     }
 
-    const executed = editor.value
-      .chain()
-      .focus()
-      .setTextSelection({ from: firstRange.from, to: firstRange.to })
-      .run()
-    if (!executed) {
-      return { ok: false, message: 'Focus comment command failed' }
+    if (select) {
+      const executed = editor.value
+        .chain()
+        .focus()
+        .setTextSelection({ from: firstRange.from, to: firstRange.to })
+        .run()
+      if (!executed) {
+        return { ok: false, message: 'Focus comment command failed' }
+      }
     }
+
     const smoothScrolled = smoothScrollToEditorPosition(
       editor.value,
       firstRange.from,
-      {},
+      {
+        behavior: smooth ? 'smooth' : 'auto',
+        block: 'center',
+        offset: 108
+      },
       getScrollContainer
     )
     if (!smoothScrolled) {
-      editor.value.commands.scrollIntoView()
+      if (select) {
+        editor.value.commands.scrollIntoView()
+      } else {
+        return { ok: false, message: 'Focus comment scroll failed' }
+      }
     }
 
     setActiveComment(commentId)
@@ -162,7 +179,9 @@ export const useEditorCommands = ({
       data: {
         commentId,
         from: firstRange.from,
-        to: firstRange.to
+        to: firstRange.to,
+        select,
+        smooth
       }
     }
   }
@@ -246,6 +265,7 @@ export const useEditorCommands = ({
     const occurrenceRaw = toIntegerOrNull(payload?.occurrence)
     const occurrence = occurrenceRaw !== null ? Math.max(1, occurrenceRaw) : 1
     const smooth = payload?.smooth !== false
+    const select = payload?.select !== false
     const matches = []
 
     editor.value.state.doc.descendants((node, pos) => {
@@ -280,30 +300,33 @@ export const useEditorCommands = ({
       return { ok: false, message: 'Heading not found' }
     }
 
-    const executed = editor.value
-      .chain()
-      .focus()
-      .setTextSelection({ from: target.from, to: target.to })
-      .run()
-    if (!executed) {
-      return { ok: false, message: 'Jump heading command failed' }
-    }
-    if (smooth) {
-      const smoothScrolled = smoothScrollToEditorPosition(
-        editor.value,
-        target.from,
-        {
-          behavior: 'smooth',
-          block: 'center',
-          offset: 108
-        },
-        getScrollContainer
-      )
-      if (!smoothScrolled) {
-        editor.value.commands.scrollIntoView()
+    if (select) {
+      const executed = editor.value
+        .chain()
+        .focus()
+        .setTextSelection({ from: target.from, to: target.to })
+        .run()
+      if (!executed) {
+        return { ok: false, message: 'Jump heading command failed' }
       }
-    } else {
-      editor.value.commands.scrollIntoView()
+    }
+
+    const smoothScrolled = smoothScrollToEditorPosition(
+      editor.value,
+      target.from,
+      {
+        behavior: smooth ? 'smooth' : 'auto',
+        block: 'center',
+        offset: 108
+      },
+      getScrollContainer
+    )
+    if (!smoothScrolled) {
+      if (select) {
+        editor.value.commands.scrollIntoView()
+      } else {
+        return { ok: false, message: 'Jump heading scroll failed' }
+      }
     }
 
     return {
@@ -312,6 +335,7 @@ export const useEditorCommands = ({
         ...target,
         occurrence,
         smooth,
+        select,
         totalMatches: matches.length
       }
     }
@@ -331,6 +355,7 @@ export const useEditorCommands = ({
     const occurrenceRaw = toIntegerOrNull(payload?.occurrence)
     const occurrence = occurrenceRaw !== null ? Math.max(1, occurrenceRaw) : 1
     const smooth = payload?.smooth !== false
+    const select = payload?.select !== false
     const needle = caseSensitive ? queryRaw : queryRaw.toLowerCase()
     const matches = []
 
@@ -368,31 +393,33 @@ export const useEditorCommands = ({
       return { ok: false, message: 'Text not found' }
     }
 
-    const executed = editor.value
-      .chain()
-      .focus()
-      .setTextSelection({ from: target.from, to: target.to })
-      .run()
-    if (!executed) {
-      return { ok: false, message: 'Jump text command failed' }
+    if (select) {
+      const executed = editor.value
+        .chain()
+        .focus()
+        .setTextSelection({ from: target.from, to: target.to })
+        .run()
+      if (!executed) {
+        return { ok: false, message: 'Jump text command failed' }
+      }
     }
 
-    if (smooth) {
-      const smoothScrolled = smoothScrollToEditorPosition(
-        editor.value,
-        target.from,
-        {
-          behavior: 'smooth',
-          block: 'center',
-          offset: 108
-        },
-        getScrollContainer
-      )
-      if (!smoothScrolled) {
+    const smoothScrolled = smoothScrollToEditorPosition(
+      editor.value,
+      target.from,
+      {
+        behavior: smooth ? 'smooth' : 'auto',
+        block: 'center',
+        offset: 108
+      },
+      getScrollContainer
+    )
+    if (!smoothScrolled) {
+      if (select) {
         editor.value.commands.scrollIntoView()
+      } else {
+        return { ok: false, message: 'Jump text scroll failed' }
       }
-    } else {
-      editor.value.commands.scrollIntoView()
     }
 
     return {
@@ -403,6 +430,7 @@ export const useEditorCommands = ({
         occurrence,
         caseSensitive,
         smooth,
+        select,
         totalMatches: matches.length
       }
     }

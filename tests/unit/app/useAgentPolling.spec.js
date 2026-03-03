@@ -51,6 +51,37 @@ describe('useAgentPolling', () => {
     expect(editorRef.value.focusComment).not.toHaveBeenCalled()
   })
 
+  test('executeEditorCommand forwards focus_comment options to editor bridge', async () => {
+    const editorRef = ref({
+      focusComment: jest.fn().mockReturnValue({ ok: true, data: { commentId: 'c_1' } })
+    })
+    const sharedReady = ref(true)
+    const { executeEditorCommand } = useAgentPolling({
+      editorRef,
+      sharedReady,
+      agentApi: {
+        pollCommand: jest.fn(),
+        reportCommandResult: jest.fn()
+      }
+    })
+
+    const result = await executeEditorCommand({
+      type: 'focus_comment',
+      payload: {
+        commentId: 'c_1',
+        select: false,
+        smooth: true
+      }
+    })
+
+    expect(editorRef.value.focusComment).toHaveBeenCalledWith({
+      commentId: 'c_1',
+      select: false,
+      smooth: true
+    })
+    expect(result).toEqual({ ok: true, data: { commentId: 'c_1' } })
+  })
+
   test('executeEditorCommand rejects unsupported command type', async () => {
     const editorRef = ref({})
     const sharedReady = ref(true)

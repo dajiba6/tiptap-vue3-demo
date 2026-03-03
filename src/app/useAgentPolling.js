@@ -123,7 +123,12 @@ export const useAgentPolling = ({
     }
 
     if (type === 'focus_comment') {
-      const commentId = resolveCommentId(commandPayload?.payload)
+      const rawPayload = commandPayload?.payload
+      const commentPayload =
+        rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)
+          ? { ...rawPayload }
+          : { commentId: resolveCommentId(rawPayload) }
+      const commentId = resolveCommentId(commentPayload)
       if (!commentId) {
         return {
           ok: false,
@@ -131,7 +136,8 @@ export const useAgentPolling = ({
           message: 'focus_comment requires payload.commentId or payload.id'
         }
       }
-      return runEditorMethod('focusComment', commentId)
+      commentPayload.commentId = commentId
+      return runEditorMethod('focusComment', commentPayload)
     }
 
     return { ok: false, code: 'UNSUPPORTED_COMMAND_TYPE', message: `Unsupported command type: ${type}` }
