@@ -1,4 +1,5 @@
 import { ref, watch } from 'vue'
+import { createSharedApi } from '../api/sharedApi'
 
 export const DEFAULT_SHARED_CONTENT = {
   type: 'doc',
@@ -24,8 +25,16 @@ export const useSharedDocument = ({
   pageTitle,
   defaultContent = DEFAULT_SHARED_CONTENT,
   sharedApiBase = '/__shared-api',
-  sharedMediaPrefix = 'shared-media://'
+  sharedMediaPrefix = 'shared-media://',
+  sharedApi = null
 }) => {
+  const sharedApiClient =
+    sharedApi ||
+    createSharedApi({
+      baseUrl: sharedApiBase,
+      mediaPrefix: sharedMediaPrefix
+    })
+
   const sharedReady = ref(false)
   const sharedInitialContent = ref(defaultContent)
   const latestMarkdown = ref('')
@@ -39,26 +48,16 @@ export const useSharedDocument = ({
   let sharedSaveInFlight = false
   let pendingSharedPayload = null
 
-  const parseMediaRef = (value) => {
-    if (typeof value !== 'string' || !value.startsWith(sharedMediaPrefix)) {
-      return ''
-    }
-    return value.slice(sharedMediaPrefix.length)
-  }
-
   const loadSharedDocument = async () => {
     saveState.value = { status: 'saving', label: 'Loading shared document...' }
 
     try {
-      const response = await fetch(`${sharedApiBase}/document`, {
-        method: 'GET'
-      })
-
+      const response = await sharedApiClient.getDocument()
       if (!response.ok) {
         throw new Error('load-shared-document-failed')
       }
 
-      const payload = await response.json()
+      const payload = response.data
       if (typeof payload?.title === 'string' && payload.title.trim()) {
         pageTitle.value = payload.title
       }
@@ -91,14 +90,7 @@ export const useSharedDocument = ({
     pendingSharedPayload = null
 
     try {
-      const response = await fetch(`${sharedApiBase}/document`, {
-        method: 'PUT',
-        headers: {
-          'content-type': 'application/json'
-        },
-        body: JSON.stringify(payload)
-      })
-
+      const response = await sharedApiClient.saveDocument(payload)
       if (!response.ok) {
         throw new Error('save-shared-document-failed')
       }
@@ -135,22 +127,15 @@ export const useSharedDocument = ({
 
   const uploadMediaAsset = async (file, context = {}) => {
     const mediaType = context.type || 'asset'
-    const response = await fetch(`${sharedApiBase}/media`, {
-      method: 'POST',
-      headers: {
-        'content-type': file.type || 'application/octet-stream',
-        'x-file-name': encodeURIComponent(file.name || 'asset'),
-        'x-media-type': mediaType
-      },
-      body: file
-    })
-
+    const response = await sharedApiClient.uploadMedia(file, { mediaType })
     if (!response.ok) {
       throw new Error('shared-media-upload-failed')
     }
 
-    const payload = await response.json()
-    const reference = `${sharedMediaPrefix}${payload.id}`
+    const reference = sharedApiClient.toMediaReference(response?.data?.id)
+    if (!reference) {
+      throw new Error('shared-media-invalid-response')
+    }
     return {
       url: reference,
       reference
@@ -162,16 +147,7 @@ export const useSharedDocument = ({
       return ''
     }
 
-    if (!reference.startsWith(sharedMediaPrefix)) {
-      return reference
-    }
-
-    const id = parseMediaRef(reference)
-    if (!id) {
-      return ''
-    }
-
-    return `${sharedApiBase}/media/${encodeURIComponent(id)}`
+    return sharedApiClient.resolveMediaUrl(reference)
   }
 
   const handleSaveStateChange = (payload) => {

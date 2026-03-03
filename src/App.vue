@@ -97,12 +97,21 @@ import TiptapEditor from './components/TiptapEditor.vue'
 import { useAgentPolling } from './app/useAgentPolling'
 import { DEFAULT_SHARED_CONTENT, useSharedDocument } from './app/useSharedDocument'
 import { useAppShell } from './app/useAppShell'
+import { createSharedApi } from './api/sharedApi'
+import { createAgentApi } from './api/agentApi'
 
 const SHARED_API_BASE = '/__shared-api'
 const SHARED_MEDIA_PREFIX = 'shared-media://'
 const AGENT_BRIDGE_KEY = 'editorAgent'
 const AGENT_COMMAND_API_BASE = `${SHARED_API_BASE}/agent/command`
 const AGENT_POLL_INTERVAL_MS = 900
+const sharedApiClient = createSharedApi({
+  baseUrl: SHARED_API_BASE,
+  mediaPrefix: SHARED_MEDIA_PREFIX
+})
+const agentApiClient = createAgentApi({
+  baseUrl: AGENT_COMMAND_API_BASE
+})
 
 const editorRef = ref(null)
 const markdownInputRef = ref(null)
@@ -124,7 +133,8 @@ const {
   pageTitle,
   defaultContent: DEFAULT_SHARED_CONTENT,
   sharedApiBase: SHARED_API_BASE,
-  sharedMediaPrefix: SHARED_MEDIA_PREFIX
+  sharedMediaPrefix: SHARED_MEDIA_PREFIX,
+  sharedApi: sharedApiClient
 })
 
 const {
@@ -153,7 +163,8 @@ const {
   sharedReady,
   agentBridgeKey: AGENT_BRIDGE_KEY,
   agentCommandApiBase: AGENT_COMMAND_API_BASE,
-  pollIntervalMs: AGENT_POLL_INTERVAL_MS
+  pollIntervalMs: AGENT_POLL_INTERVAL_MS,
+  agentApi: agentApiClient
 })
 
 onMounted(() => {

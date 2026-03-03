@@ -1,3 +1,5 @@
+import { createAgentApi } from '../api/agentApi'
+
 const DEFAULT_AGENT_COMMANDS = [
   'select_range',
   'scroll_to_selection',
@@ -42,8 +44,15 @@ export const useAgentPolling = ({
   sharedReady,
   agentBridgeKey = 'editorAgent',
   agentCommandApiBase = '/__shared-api/agent/command',
-  pollIntervalMs = 900
+  pollIntervalMs = 900,
+  agentApi = null
 }) => {
+  const agentApiClient =
+    agentApi ||
+    createAgentApi({
+      baseUrl: agentCommandApiBase
+    })
+
   const agentClientId = createAgentClientId()
   let previousAgentBridge = undefined
   let agentPollTimer = null
@@ -113,16 +122,10 @@ export const useAgentPolling = ({
   }
 
   const reportAgentCommandResult = async (commandId, result) => {
-    await fetch(`${agentCommandApiBase}/result`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json'
-      },
-      body: JSON.stringify({
-        id: commandId,
-        clientId: agentClientId,
-        result: normalizeAgentCommandResult(result)
-      })
+    await agentApiClient.reportCommandResult({
+      id: commandId,
+      clientId: agentClientId,
+      result: normalizeAgentCommandResult(result)
     })
   }
 
@@ -133,17 +136,12 @@ export const useAgentPolling = ({
 
     agentPollInFlight = true
     try {
-      const pollResponse = await fetch(
-        `${agentCommandApiBase}/poll?clientId=${encodeURIComponent(agentClientId)}`,
-        {
-          method: 'GET'
-        }
-      )
+      const pollResponse = await agentApiClient.pollCommand({ clientId: agentClientId })
       if (!pollResponse.ok) {
         return
       }
 
-      const pollPayload = await pollResponse.json()
+      const pollPayload = pollResponse.data
       const command = pollPayload?.command
       if (!command?.id || !command?.type) {
         return
