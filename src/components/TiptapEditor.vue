@@ -387,7 +387,6 @@ import Image from '@tiptap/extension-image'
 import { MathExtension } from '@aarkue/tiptap-math-extension'
 import Callout, { CALLOUT_TYPES } from '../extensions/Callout'
 import Comment from '../extensions/Comment'
-import { detectMarkdownDowngrade } from './editor/markdownUtils'
 import { normalizeDocumentForStorage } from './editor/mediaDocumentUtils'
 import { useEditorCommands } from '../editor/useEditorCommands'
 import { useEditorPersistence } from '../editor/useEditorPersistence'
@@ -395,6 +394,7 @@ import { useEditorComments } from '../editor/useEditorComments'
 import { useEditorMedia } from '../editor/useEditorMedia'
 import { useEditorTableUi } from '../editor/useEditorTableUi'
 import { useEditorBlockDrag } from '../editor/useEditorBlockDrag'
+import { useEditorDocumentActions } from '../editor/useEditorDocumentActions'
 
 /**
  * 扩展 Image 节点:
@@ -526,12 +526,6 @@ const textColors = [
   { label: 'Orange', value: '#b54708' },
   { label: 'Red', value: '#c5221f' }
 ]
-const normalizeCalloutType = (value) => {
-  const type = String(value || '')
-    .trim()
-    .toLowerCase()
-  return CALLOUT_TYPES.includes(type) ? type : 'info'
-}
 
 // ===== 组件运行态（UI + 交互控制）=====
 const editorCanvasRef = ref(null)
@@ -818,116 +812,6 @@ onMounted(() => {
   })
 })
 
-// 链接输入规整:
-// - 空值清空链接
-// - 无协议时补 https://
-const normalizeUrl = (rawUrl) => {
-  const trimmed = rawUrl.trim()
-  if (!trimmed) {
-    return ''
-  }
-  if (/^(https?:\/\/|mailto:)/i.test(trimmed)) {
-    return trimmed
-  }
-  return `https://${trimmed}`
-}
-
-const setLink = () => {
-  if (!editor.value || props.readonly) {
-    return
-  }
-
-  const previousUrl = editor.value.getAttributes('link').href || ''
-  const input = window.prompt('Link URL', previousUrl || 'https://')
-  if (input === null) {
-    return
-  }
-
-  const normalized = normalizeUrl(input)
-  if (!normalized) {
-    editor.value.chain().focus().unsetLink().run()
-    return
-  }
-
-  editor.value.chain().focus().extendMarkRange('link').setLink({ href: normalized }).run()
-}
-
-const insertMath = () => {
-  if (!editor.value || props.readonly) {
-    return
-  }
-
-  const input = window.prompt('Math formula (LaTeX)', '\\frac{a^2+b^2}{c^2}')
-  if (input === null) {
-    return
-  }
-
-  const latex = input.trim()
-  if (!latex) {
-    return
-  }
-
-  editor.value
-    .chain()
-    .focus()
-    .insertContent({
-      type: 'inlineMath',
-      attrs: {
-        latex,
-        evaluate: 'no',
-        display: 'yes'
-      }
-    })
-    .insertContent({ type: 'paragraph' })
-    .run()
-}
-
-// Callout 插入策略:
-// - 当前选区已在 callout 中: 仅更新 type
-// - 否则插入新节点并追加一个空段落
-const insertCallout = () => {
-  if (!editor.value || props.readonly) {
-    return
-  }
-
-  const typeInput = window.prompt(
-    `Callout type (${CALLOUT_TYPES.join('/')})`,
-    editor.value.isActive('callout') ? editor.value.getAttributes('callout')?.type || 'info' : 'info'
-  )
-  if (typeInput === null) {
-    return
-  }
-
-  const type = normalizeCalloutType(typeInput)
-
-  if (editor.value.isActive('callout')) {
-    editor.value.chain().focus().updateAttributes('callout', { type }).run()
-    return
-  }
-
-  const textInput = window.prompt('Callout text', 'Key takeaway')
-  if (textInput === null) {
-    return
-  }
-
-  const text = textInput.trim() || 'Callout content'
-
-  editor.value
-    .chain()
-    .focus()
-    .setCallout(
-      { type },
-      [
-        {
-          type: 'paragraph',
-          content: [{ type: 'text', text }]
-        }
-      ]
-    )
-    .insertContent({ type: 'paragraph' })
-    .run()
-}
-
 const {
   focusComment,
   selectRange,
@@ -942,74 +826,29 @@ const {
   getScrollContainer
 })
 
-// 恢复到默认内容，同时清理本地草稿。
-const resetContent = () => {
-  if (!editor.value || props.readonly) {
-    return
-  }
-
-  clearPersistTimer()
-  clearPersistedDraft()
-  editor.value.commands.setContent(defaultContent)
-  persistContent(editor.value)
-  refreshCommentItems(editor.value)
-  syncActiveCommentFromSelection(editor.value)
-  notifySaveState('ready', 'Reset to default content')
-  hideTableControls()
-}
-
-// markdown 导入后需要重新走媒体回填与侧栏同步流程。
-const importMarkdown = (markdownText) => {
-  if (!editor.value) {
-    return { ok: false, message: 'Editor is not ready' }
-  }
-
-  try {
-    editor.value.commands.setContent(markdownText, { contentType: 'markdown' })
-    persistContent(editor.value)
-    notifySaveState('saved', 'Markdown imported')
-    nextTick(async () => {
-      await hydrateEditorMediaSources(editor.value)
-      updateTableControls(editor.value)
-      refreshCommentItems(editor.value)
-      syncActiveCommentFromSelection(editor.value)
-    })
-    return { ok: true }
-  } catch (error) {
-    notifySaveState('error', 'Markdown import failed')
-    return { ok: false, message: 'Markdown import failed' }
-  }
-}
-
-// markdown 导出:
-// - 优先走 markdown manager（保证自定义扩展序列化）
-// - 检测到降级节点时追加注释提示
-const exportMarkdown = () => {
-  if (!editor.value || typeof editor.value.getMarkdown !== 'function') {
-    return ''
-  }
-  const serializableJson = normalizeDocumentForStorage(editor.value.getJSON())
-  const markdownManager = editor.value.storage?.markdown?.manager
-  const markdown =
-    markdownManager && typeof markdownManager.serialize === 'function'
-      ? markdownManager.serialize(serializableJson)
-      : editor.value.getMarkdown()
-  const degradeState = detectMarkdownDowngrade(editor.value.getJSON())
-
-  if (degradeState.hasVideo || degradeState.hasMath) {
-    const notes = []
-    if (degradeState.hasVideo) {
-      notes.push('localVideo')
-    }
-    if (degradeState.hasMath) {
-      notes.push('inlineMath')
-    }
-    notifySaveState('ready', `Markdown downgraded nodes: ${notes.join(', ')}`)
-    return `${markdown}\n\n<!-- markdown-downgraded: ${notes.join(', ')} -->\n`
-  }
-
-  return markdown
-}
+const {
+  setLink,
+  insertCallout,
+  insertMath,
+  resetContent,
+  importMarkdown,
+  exportMarkdown
+} = useEditorDocumentActions({
+  getEditor: () => editor?.value || null,
+  isReadonly: () => props.readonly,
+  calloutTypes: CALLOUT_TYPES,
+  defer: (callback) => nextTick(callback),
+  defaultContent,
+  clearPersistTimer,
+  clearPersistedDraft,
+  persistContent,
+  refreshCommentItems,
+  syncActiveCommentFromSelection,
+  notifySaveState,
+  hideTableControls,
+  hydrateEditorMediaSources,
+  updateTableControls
+})
 
 // 暴露给父组件（App.vue）在 More 菜单中调用。
 defineExpose({
