@@ -1,6 +1,6 @@
 # Agent 接入开发文档 v1（面向新手）
 
-更新时间：2026-03-02  
+更新时间：2026-03-03  
 适用项目：`my-tiptap-project-vue3`
 
 ---
@@ -16,32 +16,38 @@
 2. 编辑器能执行选中、跳转、滚动。
 3. 可以在浏览器里可视化验证。
 
+推荐先读：
+
+1. `docs/架构总览-v1.md`（当前真实代码结构）
+2. `docs/命令手册-v1.md`（命令参数与返回）
+3. `docs/故障排查手册-v1.md`（排错路径）
+
+说明：本文件第 11、12 节主要是“已完成开发记录”；如果你想快速定位当前代码入口，优先看第 2 节。
+
 ---
 
-## 2. 当前项目结构（你需要知道的 3 层）
+## 2. 当前项目结构（重构后）
 
-### 2.1 页面壳层（命令入口）
+### 2.1 页面编排层（`src/App.vue` + `src/app/*.js`）
 
-- 文件：`src/App.vue`
-- 作用：
-  - 承载页面 UI（顶部菜单、编辑区）
-  - 管理 `TiptapEditor` 的 `ref`
-  - 作为 Agent 命令的统一入口和分发器
+1. `src/App.vue`：页面容器，负责把各模块“组装起来”。
+2. `src/app/useAgentPolling.js`：命令轮询、执行、结果回执、`window.editorAgent` 桥接入口。
+3. `src/app/useSharedDocument.js`：共享文档加载/保存与媒体 URL 解析。
+4. `src/app/useAppShell.js`：顶部菜单与页面壳状态。
 
-### 2.2 编辑器层（命令执行）
+### 2.2 编辑器能力层（`src/components` + `src/editor`）
 
-- 文件：`src/components/TiptapEditor.vue`
-- 作用：
-  - 持有 `editor` 实例（Tiptap）
-  - 真正执行“选区/跳转/滚动”等命令
-  - 通过 `defineExpose` 暴露可被父组件调用的方法
+1. `src/components/TiptapEditor.vue`：编辑器容器，暴露 `executeCommand` / `focusComment` 等能力。
+2. `src/components/TiptapEditor/EditorToolbar.vue`：工具栏渲染。
+3. `src/components/TiptapEditor/EditorCanvas.vue`：编辑画布渲染与交互容器。
+4. `src/components/TiptapEditor/CommentSidebar.vue`：评论侧栏。
+5. `src/editor/useEditorCommands.js`：命令执行核心（`jump_text/jump_heading/select_range` 等）。
 
-### 2.3 开发期本地后端（当前已存在）
+### 2.3 接口层与本地后端
 
-- 文件：`vue.config.js`
-- 作用：
-  - 共享文档与媒体接口（`/__shared-api/document`、`/__shared-api/media`）
-  - Agent 命令通道接口（`/__shared-api/agent/command*`）
+1. `src/api/agentApi.js`：提交/轮询/回执/历史查询接口封装。
+2. `src/api/sharedApi.js`：文档与媒体接口封装。
+3. `vue.config.js`：开发期本地后端中间件（`/__shared-api/*`）。
 
 ---
 
@@ -288,6 +294,7 @@ await window.editorAgent.execute({
 ### 11.5 跳转体验优化（本次新增）
 
 - `jump_heading` 默认采用平滑滚动（更接近“快速滑过去”而非瞬时跳变）。
+- 讲解模式可关闭高亮，仅滚动：`payload.select = false`（适用于 `jump_heading/jump_text/focus_comment`）。
 - 需要瞬移时可显式关闭：
 
 ```js
