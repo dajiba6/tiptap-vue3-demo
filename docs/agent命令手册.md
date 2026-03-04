@@ -88,7 +88,7 @@ window.editorAgent.commands
 说明：
 
 1. `from/to` 会被规范化到有效范围。
-2. 内部会自动聚焦编辑器并滚动到选区。
+2. 该命令只负责选区与聚焦，不负责滚动。
 
 ---
 
@@ -101,9 +101,19 @@ window.editorAgent.commands
 ```json
 {
   "type": "scroll_to_selection",
-  "payload": {}
+  "payload": {
+    "smooth": true,
+    "block": "center",
+    "offset": 120
+  }
 }
 ```
+
+参数：
+
+1. `smooth`（可选）：是否平滑滚动，默认 `true`
+2. `block`（可选）：目标在视口中的落点（`start|center|end`），默认 `center`
+3. `offset`（可选）：滚动偏移量（像素），默认 `120`
 
 返回（成功）：
 
@@ -111,6 +121,48 @@ window.editorAgent.commands
 {
   "ok": true,
   "data": { "from": 10, "to": 30 }
+}
+```
+
+---
+
+## 4.2.1 `scroll_to_position`
+
+用途：按文档位置直接滚动，不修改选区。
+
+请求：
+
+```json
+{
+  "type": "scroll_to_position",
+  "payload": {
+    "pos": 247,
+    "smooth": true,
+    "block": "center",
+    "offset": 108
+  }
+}
+```
+
+参数：
+
+1. `pos`（必填）：目标文档位置（也支持 `position` 字段名）
+2. `smooth`（可选）：是否平滑滚动，默认 `true`
+3. `block`（可选）：目标在视口中的落点（`start|center|end`），默认 `center`
+4. `offset`（可选）：滚动偏移量（像素），默认 `120`
+
+返回（成功）：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "pos": 247,
+    "maxPosition": 554,
+    "smooth": true,
+    "block": "center",
+    "offset": 108
+  }
 }
 ```
 

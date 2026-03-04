@@ -428,7 +428,6 @@ export const useEditorCommands = ({
       .chain()
       .focus()
       .setTextSelection({ from: normalizedRange.from, to: normalizedRange.to })
-      .scrollIntoView()
       .run()
     if (!executed) {
       return { ok: false, message: 'Select range command failed' }
@@ -444,20 +443,23 @@ export const useEditorCommands = ({
     }
   }
 
-  const scrollToSelection = () => {
+  const scrollToSelection = (payload = {}) => {
     if (!editor.value) {
       return { ok: false, message: 'Editor is not ready' }
     }
 
     const currentSelection = editor.value.state?.selection
-    const executed = editor.value.chain().focus().run()
-    if (!executed) {
-      return { ok: false, message: 'Scroll command failed' }
-    }
+    const smooth = payload?.smooth !== false
+    const block = payload?.block === 'start' ? 'start' : payload?.block === 'end' ? 'end' : 'center'
+    const offset = Number.isFinite(Number(payload?.offset)) ? Number(payload.offset) : 120
     const smoothScrolled = smoothScrollToEditorPosition(
       editor.value,
       currentSelection?.from ?? 0,
-      {},
+      {
+        behavior: smooth ? 'smooth' : 'auto',
+        block,
+        offset
+      },
       getScrollContainer
     )
     if (!smoothScrolled) {
@@ -469,6 +471,53 @@ export const useEditorCommands = ({
       data: {
         from: currentSelection?.from ?? null,
         to: currentSelection?.to ?? null
+      }
+    }
+  }
+
+  const scrollToPosition = (payload = {}) => {
+    const instance = editor.value
+    if (!instance) {
+      return { ok: false, message: 'Editor is not ready' }
+    }
+
+    const rawPos = toIntegerOrNull(payload?.pos ?? payload?.position)
+    if (rawPos === null || rawPos < 0) {
+      return { ok: false, message: 'Scroll position is required' }
+    }
+
+    const docMaxPosition = getDocMaxPosition(instance)
+    if (docMaxPosition === null) {
+      return { ok: false, message: 'Editor max position is unavailable' }
+    }
+
+    const pos = clampNumber(rawPos, 0, docMaxPosition)
+    const smooth = payload?.smooth !== false
+    const block = payload?.block === 'start' ? 'start' : payload?.block === 'end' ? 'end' : 'center'
+    const offset = Number.isFinite(Number(payload?.offset)) ? Number(payload.offset) : 120
+
+    const smoothScrolled = smoothScrollToEditorPosition(
+      instance,
+      pos,
+      {
+        behavior: smooth ? 'smooth' : 'auto',
+        block,
+        offset
+      },
+      getScrollContainer
+    )
+    if (!smoothScrolled) {
+      return { ok: false, message: 'Scroll to position failed' }
+    }
+
+    return {
+      ok: true,
+      data: {
+        pos,
+        maxPosition: docMaxPosition,
+        smooth,
+        block,
+        offset
       }
     }
   }
@@ -1020,6 +1069,7 @@ export const useEditorCommands = ({
     focusComment,
     selectRange,
     scrollToSelection,
+    scrollToPosition,
     jumpToHeading,
     jumpToText,
     getVisibleRange,

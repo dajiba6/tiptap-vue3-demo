@@ -100,6 +100,29 @@ describe('useAgentPolling', () => {
     expect(result).toEqual({ ok: true, data: { visible: true, from: 10, to: 40, text: 'sample' } })
   })
 
+  test('executeEditorCommand dispatches scroll_to_position to editor bridge', async () => {
+    const editorRef = ref({
+      scrollToPosition: jest.fn().mockReturnValue({ ok: true, data: { pos: 120 } })
+    })
+    const sharedReady = ref(true)
+    const { executeEditorCommand } = useAgentPolling({
+      editorRef,
+      sharedReady,
+      agentApi: {
+        pollCommand: jest.fn(),
+        reportCommandResult: jest.fn()
+      }
+    })
+
+    const result = await executeEditorCommand({
+      type: 'scroll_to_position',
+      payload: { pos: 120, smooth: false }
+    })
+
+    expect(editorRef.value.scrollToPosition).toHaveBeenCalledWith({ pos: 120, smooth: false })
+    expect(result).toEqual({ ok: true, data: { pos: 120 } })
+  })
+
   test('executeEditorCommand forwards focus_comment options to editor bridge', async () => {
     const editorRef = ref({
       focusComment: jest.fn().mockReturnValue({ ok: true, data: { commentId: 'c_1' } })

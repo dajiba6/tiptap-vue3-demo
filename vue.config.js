@@ -16,6 +16,7 @@ const AGENT_STATUSES = new Set(['pending', 'dispatched', 'completed', 'failed'])
 const ALLOWED_AGENT_COMMAND_TYPES = new Set([
   'select_range',
   'scroll_to_selection',
+  'scroll_to_position',
   'jump_heading',
   'jump_text',
   'get_visible_range',
