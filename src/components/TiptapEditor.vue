@@ -1,21 +1,5 @@
 <template>
   <div :class="['editor-wrap', `theme-${theme}`, { readonly: readonly }]">
-    <EditorToolbar
-      :editor="editor"
-      :readonly="readonly"
-      :heading-levels="headingLevels"
-      :alignments="alignments"
-      :text-colors="textColors"
-      :highlight-color="highlightColor"
-      @set-link="setLink"
-      @insert-callout="insertCallout"
-      @add-comment="addComment"
-      @trigger-image-upload="triggerImageUpload"
-      @trigger-video-upload="triggerVideoUpload"
-      @insert-math="insertMath"
-      @reset-content="resetContent"
-    />
-
     <div class="editor-layout">
       <div class="editor-main-column">
         <EditorCanvas
@@ -126,7 +110,6 @@ import { useEditorTableUi } from '../editor/useEditorTableUi'
 import { useEditorBlockDrag } from '../editor/useEditorBlockDrag'
 import { useEditorDocumentActions } from '../editor/useEditorDocumentActions'
 import { useSlashCommands } from '../editor/useSlashCommands'
-import EditorToolbar from './TiptapEditor/EditorToolbar.vue'
 import EditorCanvas from './TiptapEditor/EditorCanvas.vue'
 import CommentSidebar from './TiptapEditor/CommentSidebar.vue'
 import SlashCommandMenu from './TiptapEditor/SlashCommandMenu.vue'
@@ -326,7 +309,6 @@ const videoMaxBytes = computed(() => toBytes(props.videoMaxMb))
 const imageMaxMb = computed(() => Math.max(1, Number(props.imageMaxMb) || 1))
 const videoMaxMb = computed(() => Math.max(1, Number(props.videoMaxMb) || 1))
 const headingLevels = [1, 2, 3, 4, 5, 6]
-const alignments = ['left', 'center', 'right', 'justify']
 const highlightColor = '#fef08a'
 const textColors = [
   { label: 'Default', value: '#37352f' },
