@@ -1,4 +1,4 @@
-# Agent 指令手册 v1
+# Agent 命令手册
 
 更新时间：2026-03-04  
 适用项目：`my-tiptap-project-vue3`
@@ -537,6 +537,18 @@ await window.editorAgent.execute({
 
 ## 8.4 可见范围（含可视化）
 
+最简（推荐，自动参数）：
+
+```bash
+./scripts/test-agent-visible-range.sh
+```
+
+指定服务地址：
+
+```bash
+./scripts/test-agent-visible-range.sh http://localhost:<PORT>
+```
+
 ```bash
 ./scripts/test-agent-visible-range.sh http://localhost:<PORT> script_visible_range 1 30 1 visible-range-check 2500
 ```
@@ -544,7 +556,8 @@ await window.editorAgent.execute({
 说明：
 
 1. 运行时需保持编辑器页面打开且前端轮询运行中。
-2. 第 3 个参数传 `1/true` 会在页面上出现蓝色框，便于肉眼验证“求交集区域”是否正确。
+2. 默认会开启可视化蓝框，便于肉眼验证“求交集区域”是否正确。
+3. 只有需要覆盖默认行为时，才传完整参数（`clientId/visualize/timeout/includeRects/label/duration`）。
 
 ---
 

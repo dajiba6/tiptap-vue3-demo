@@ -103,7 +103,7 @@ await window.editorAgent.execute({
 ## 6. 文档导航
 
 1. [详细架构文档](./docs/架构总览-v1.md)
-2. [Agent 指令手册](./docs/命令手册-v1.md)
+2. [Agent 命令手册](./docs/agent命令手册.md)
 3. [Agent 接入开发文档](./docs/agent接入开发文档-v1.md)
 4. [重构方案](./docs/重构方案-v1.md)
 5. [故障排查手册](./docs/故障排查手册-v1.md)
@@ -112,7 +112,7 @@ await window.editorAgent.execute({
 
 1. 先看 `docs/架构总览-v1.md`（当前真实代码结构）
 2. 再看 `docs/重构方案-v1.md`（目标结构与后续计划）
-3. 再看 `docs/命令手册-v1.md`（Agent 能调用哪些命令）
+3. 再看 `docs/agent命令手册.md`（Agent 能调用哪些命令）
 4. 最后看 `docs/agent接入开发文档-v1.md`（接入历程与注意事项）
 
 ---
