@@ -11,7 +11,7 @@
 |---|---|---|
 | 阶段 A（功能并存） | 已完成（已验收） | 新增 Slash/Bubble/Block 菜单，顶部 Toolbar 仍保留，修复 Bubble 鼠标松开误关闭 |
 | 阶段 B（默认切换） | 已完成（待验收） | 已移除页面顶部 `EditorToolbar` 入口，默认仅保留 `/`、Bubble、Block 菜单 |
-| 阶段 C（清理） | 未开始 | 待阶段 B 验收后执行 |
+| 阶段 C（清理） | 已完成（待验收） | 已删除 `EditorToolbar.vue`，清理旧入口代码路径 |
 
 阶段 A 已实现项（代码侧）：
 
@@ -196,7 +196,7 @@
    - 移除 `EditorToolbar` 引用与模板区域
    - 挂载 Slash/Bubble/Block 菜单组件
 2. `src/components/TiptapEditor/EditorToolbar.vue`
-   - 先保留文件，阶段性下线（避免一次性删除影响回滚）
+   - 阶段 C 已删除（不再作为可用入口）
 3. 新增组件（建议）
    - `src/components/TiptapEditor/SlashCommandMenu.vue`
    - `src/components/TiptapEditor/BubbleFormatMenu.vue`
@@ -210,8 +210,7 @@
    - `useEditorBlockDrag.js`
 2. 新增：
    - `useSlashCommands.js`（命令列表、过滤、键盘导航）
-   - `useBubbleMenuActions.js`（划选菜单动作映射）
-   - `useBlockMenuActions.js`（块菜单动作映射）
+   - Bubble/Block 菜单动作映射当前在 `TiptapEditor.vue` 内聚实现（后续可再拆 hook）
 
 ## 5.3 Tiptap 能力点
 
@@ -258,7 +257,7 @@
 1. `/` 可插入标题、列表、表格、媒体（阶段 A 必测）
 2. 划选菜单可设置/清除样式与链接（阶段 A 必测）
 3. 左侧块菜单可执行插入、转换、删除（阶段 A 必测）
-4. 原顶部 Toolbar 仍可正常使用（阶段 A 必测）
+4. 页面顶部不再显示 Toolbar，编辑流程仅依赖 `/`、Bubble、Block 菜单（阶段 B/C 必测）
 5. Undo/Redo 正常
 6. 评论与表格浮层不冲突
 
