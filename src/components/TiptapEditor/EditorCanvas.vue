@@ -19,6 +19,18 @@
       >
         ⋮⋮
       </button>
+
+      <button
+        v-if="!blockDragUi.dragging"
+        type="button"
+        class="block-menu-trigger"
+        :style="{ top: `${blockDragUi.handleTop}px`, left: `${blockDragUi.handleLeft + 26}px` }"
+        aria-label="Block menu"
+        @mousedown.prevent
+        @click="emit('block-handle-menu-click', $event)"
+      >
+        +
+      </button>
     </template>
 
     <div
@@ -84,6 +96,8 @@
         +
       </button>
     </template>
+
+    <slot name="overlay"></slot>
   </div>
 
   <div v-if="editor" class="editor-footer">
@@ -132,6 +146,7 @@ const emit = defineEmits([
   'canvas-mouseleave',
   'canvas-click',
   'block-handle-mousedown',
+  'block-handle-menu-click',
   'table-axis-toggle',
   'table-action'
 ])
@@ -170,6 +185,28 @@ const emit = defineEmits([
 
 .block-drag-handle.dragging {
   cursor: grabbing;
+}
+
+.block-menu-trigger {
+  position: absolute;
+  z-index: 9;
+  width: 22px;
+  height: 22px;
+  border: 1px solid #dfdfdc;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #6f6d67;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  line-height: 1;
+  font-size: 14px;
+  box-shadow: 0 6px 14px rgba(15, 15, 15, 0.08);
+}
+
+.block-menu-trigger:hover {
+  background: #f3f3f1;
+  border-color: #d5d5d2;
 }
 
 .block-drop-indicator {

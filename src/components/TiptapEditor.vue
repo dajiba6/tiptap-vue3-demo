@@ -34,9 +34,39 @@
           @canvas-mouseleave="handleEditorCanvasMouseLeave"
           @canvas-click="handleEditorCanvasClick"
           @block-handle-mousedown="onBlockHandleMouseDown"
+          @block-handle-menu-click="onBlockHandleMenuClick"
           @table-axis-toggle="toggleTableAxisMenu"
           @table-action="runTableAction"
-        />
+        >
+          <template #overlay>
+            <SlashCommandMenu
+              :open="slashMenu.open"
+              :query="slashMenu.query"
+              :left="slashMenu.left"
+              :top="slashMenu.top"
+              :selected-index="slashMenu.selectedIndex"
+              :items="slashMenu.items"
+              @select="selectSlashCommand"
+            />
+            <BlockHandleMenu
+              :open="blockMenuUi.open"
+              :left="blockMenuUi.left"
+              :top="blockMenuUi.top"
+              @action="onBlockMenuAction"
+            />
+            <BubbleFormatMenu
+              :open="bubbleMenuUi.open"
+              :left="bubbleMenuUi.left"
+              :top="bubbleMenuUi.top"
+              :editor="editor"
+              :readonly="readonly"
+              :text-colors="textColors"
+              :highlight-color="highlightColor"
+              @set-link="setLink"
+              @add-comment="addComment"
+            />
+          </template>
+        </EditorCanvas>
       </div>
 
       <CommentSidebar
@@ -95,9 +125,13 @@ import { useEditorMedia } from '../editor/useEditorMedia'
 import { useEditorTableUi } from '../editor/useEditorTableUi'
 import { useEditorBlockDrag } from '../editor/useEditorBlockDrag'
 import { useEditorDocumentActions } from '../editor/useEditorDocumentActions'
+import { useSlashCommands } from '../editor/useSlashCommands'
 import EditorToolbar from './TiptapEditor/EditorToolbar.vue'
 import EditorCanvas from './TiptapEditor/EditorCanvas.vue'
 import CommentSidebar from './TiptapEditor/CommentSidebar.vue'
+import SlashCommandMenu from './TiptapEditor/SlashCommandMenu.vue'
+import BubbleFormatMenu from './TiptapEditor/BubbleFormatMenu.vue'
+import BlockHandleMenu from './TiptapEditor/BlockHandleMenu.vue'
 
 /**
  * 扩展 Image 节点:
@@ -375,6 +409,26 @@ const updateMetrics = (instance) => {
 }
 
 let editor = null
+const blockMenuUi = ref({
+  open: false,
+  left: 0,
+  top: 0,
+  sourceIndex: -1
+})
+const bubbleMenuUi = ref({
+  open: false,
+  left: 0,
+  top: 0
+})
+const closeBlockMenu = () => {
+  blockMenuUi.value.open = false
+}
+const closeBubbleMenu = () => {
+  bubbleMenuUi.value.open = false
+}
+let updateSlashMenuImpl = () => {}
+let handleSlashKeyDownImpl = () => false
+let updateBubbleMenuImpl = () => {}
 
 const {
   tableUi,
@@ -475,6 +529,9 @@ editor = useEditor({
   content: initialDocument.content,
   contentType: initialDocument.contentType,
   editable: !props.readonly,
+  editorProps: {
+    handleKeyDown: (_view, event) => handleSlashKeyDownImpl(event)
+  },
   extensions: [
     StarterKit.configure({
       heading: {
@@ -523,10 +580,14 @@ editor = useEditor({
     refreshCommentItems(instance)
     syncActiveCommentFromSelection(instance)
     persistContent(instance)
+    updateSlashMenuImpl(instance)
+    updateBubbleMenuImpl(instance)
     nextTick(async () => {
       await hydrateEditorMediaSources(instance)
       updateTableControls(instance)
       refreshCommentItems(instance)
+      updateSlashMenuImpl(instance)
+      updateBubbleMenuImpl(instance)
     })
   },
   onUpdate: ({ editor: instance }) => {
@@ -534,10 +595,14 @@ editor = useEditor({
     refreshCommentItems(instance)
     syncActiveCommentFromSelection(instance)
     schedulePersist(instance)
+    updateSlashMenuImpl(instance)
+    updateBubbleMenuImpl(instance)
   },
   onSelectionUpdate: ({ editor: instance }) => {
     updateTableControls(instance)
     syncActiveCommentFromSelection(instance)
+    updateSlashMenuImpl(instance)
+    updateBubbleMenuImpl(instance)
   }
 })
 
@@ -552,6 +617,8 @@ watch(
         hideTableControls()
         hideBlockHandle()
         endBlockDrag(false)
+        closeBlockMenu()
+        closeBubbleMenu()
       } else {
         nextTick(() => updateTableControls(editor.value))
       }
@@ -563,6 +630,7 @@ watch(
 const handleViewportChange = () => {
   if (editor.value) {
     updateTableControls(editor.value)
+    updateBubbleMenuImpl(editor.value)
   }
 }
 
@@ -574,6 +642,20 @@ const handleEditorCanvasClick = (event) => {
 // 点击画布外区域时关闭表格菜单，避免悬浮菜单残留。
 const handleDocumentClick = (event) => {
   handleTableDocumentClick(event)
+  const target = event?.target
+  const keepBlockMenu = target?.closest?.('.block-handle-menu,.block-menu-trigger')
+  if (!keepBlockMenu) {
+    blockMenuUi.value.open = false
+  }
+  const keepSlashMenu = target?.closest?.('.slash-command-menu')
+  if (!keepSlashMenu && slashMenu.value.open) {
+    closeSlashMenu()
+  }
+  const keepBubbleMenu = target?.closest?.('.bubble-format-menu')
+  const clickInsideEditorCanvas = editorCanvasRef.value?.contains?.(target)
+  if (!keepBubbleMenu && !clickInsideEditorCanvas) {
+    closeBubbleMenu()
+  }
 }
 
 onMounted(() => {
@@ -623,6 +705,341 @@ const {
   updateTableControls
 })
 
+const runWithEditor = (handler) => {
+  const instance = editor?.value || null
+  if (!instance || props.readonly || typeof handler !== 'function') {
+    return false
+  }
+  return handler(instance) === true
+}
+
+const resolveSelectedTopLevelBlockIndex = (instance) => {
+  if (!instance?.state?.doc) {
+    return -1
+  }
+  const cursorPos = Number(instance.state.selection?.from || 0)
+  let matchedIndex = -1
+  instance.state.doc.forEach((node, offset, index) => {
+    const from = offset + 1
+    const to = Math.max(from, offset + node.nodeSize - 1)
+    if (matchedIndex === -1 && cursorPos >= from && cursorPos <= to) {
+      matchedIndex = index
+    }
+  })
+  return matchedIndex
+}
+
+const focusTopLevelBlockByIndex = (index) => {
+  return runWithEditor((instance) => {
+    if (!Number.isInteger(index) || index < 0) {
+      return false
+    }
+    const editorRoot = editorCanvasRef.value?.querySelector?.('.tiptap')
+    const blockElement = editorRoot?.children?.[index]
+    if (!blockElement) {
+      return false
+    }
+    const rect = blockElement.getBoundingClientRect()
+    const x = Math.max(rect.left + 8, Math.min(rect.right - 8, rect.left + 24))
+    const y = Math.max(rect.top + 3, Math.min(rect.bottom - 3, rect.top + 12))
+    const posInfo = instance.view.posAtCoords({ left: x, top: y })
+    if (!posInfo || !Number.isInteger(posInfo.pos)) {
+      return false
+    }
+    return instance.chain().focus().setTextSelection(posInfo.pos).run()
+  })
+}
+
+const duplicateOrDeleteTopLevelBlock = (mode) => {
+  return runWithEditor((instance) => {
+    const sourceIndex =
+      blockMenuUi.value.sourceIndex >= 0
+        ? blockMenuUi.value.sourceIndex
+        : resolveSelectedTopLevelBlockIndex(instance)
+    const docJson = instance.getJSON()
+    if (!Array.isArray(docJson?.content) || sourceIndex < 0 || sourceIndex >= docJson.content.length) {
+      return false
+    }
+
+    const nextContent = [...docJson.content]
+    if (mode === 'duplicate') {
+      const sourceNode = nextContent[sourceIndex]
+      if (!sourceNode) {
+        return false
+      }
+      nextContent.splice(sourceIndex + 1, 0, JSON.parse(JSON.stringify(sourceNode)))
+    } else if (mode === 'delete') {
+      nextContent.splice(sourceIndex, 1)
+      if (nextContent.length === 0) {
+        nextContent.push({ type: 'paragraph' })
+      }
+    } else {
+      return false
+    }
+
+    instance.commands.setContent(
+      {
+        ...docJson,
+        content: nextContent
+      },
+      false
+    )
+    persistContent(instance)
+    refreshCommentItems(instance)
+    syncActiveCommentFromSelection(instance)
+    notifySaveState('saved', mode === 'duplicate' ? 'Block duplicated' : 'Block deleted')
+    nextTick(() => updateTableControls(instance))
+    return true
+  })
+}
+
+const slashCommands = () => [
+  {
+    id: 'paragraph',
+    label: 'Paragraph',
+    group: 'Text',
+    keywords: ['text', 'p'],
+    run: (instance) => instance.chain().focus().setParagraph().run()
+  },
+  ...headingLevels.map((level) => ({
+    id: `heading-${level}`,
+    label: `Heading ${level}`,
+    group: 'Text',
+    keywords: ['title', `h${level}`],
+    run: (instance) => instance.chain().focus().setHeading({ level }).run()
+  })),
+  {
+    id: 'bullet-list',
+    label: 'Bullet List',
+    group: 'List',
+    keywords: ['ul', 'list'],
+    run: (instance) => instance.chain().focus().toggleBulletList().run()
+  },
+  {
+    id: 'ordered-list',
+    label: 'Numbered List',
+    group: 'List',
+    keywords: ['ol', 'number'],
+    run: (instance) => instance.chain().focus().toggleOrderedList().run()
+  },
+  {
+    id: 'task-list',
+    label: 'Task List',
+    group: 'List',
+    keywords: ['todo', 'checkbox'],
+    run: (instance) => instance.chain().focus().toggleTaskList().run()
+  },
+  {
+    id: 'quote',
+    label: 'Quote',
+    group: 'Block',
+    keywords: ['blockquote'],
+    run: (instance) => instance.chain().focus().toggleBlockquote().run()
+  },
+  {
+    id: 'code',
+    label: 'Code Block',
+    group: 'Block',
+    keywords: ['code'],
+    run: (instance) => instance.chain().focus().toggleCodeBlock().run()
+  },
+  {
+    id: 'rule',
+    label: 'Horizontal Rule',
+    group: 'Block',
+    keywords: ['divider', 'line'],
+    run: (instance) => instance.chain().focus().setHorizontalRule().run()
+  },
+  {
+    id: 'callout',
+    label: 'Callout',
+    group: 'Block',
+    keywords: ['hint', 'notice'],
+    run: () => insertCallout()
+  },
+  {
+    id: 'table',
+    label: 'Table',
+    group: 'Table',
+    keywords: ['grid'],
+    run: (instance) => instance.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+  },
+  {
+    id: 'image',
+    label: 'Image',
+    group: 'Media',
+    keywords: ['upload', 'photo'],
+    run: () => triggerImageUpload()
+  },
+  {
+    id: 'video',
+    label: 'Video',
+    group: 'Media',
+    keywords: ['upload', 'movie'],
+    run: () => triggerVideoUpload()
+  },
+  {
+    id: 'math',
+    label: 'Math',
+    group: 'Media',
+    keywords: ['formula', 'latex'],
+    run: () => insertMath()
+  }
+]
+
+const {
+  slashMenu,
+  closeSlashMenu,
+  updateSlashMenu,
+  handleSlashKeyDown,
+  selectSlashCommand
+} = useSlashCommands({
+  getEditor: () => editor?.value || null,
+  isReadonly: () => props.readonly,
+  getCanvasElement: () => editorCanvasRef.value,
+  getSlashCommands: slashCommands
+})
+
+updateSlashMenuImpl = updateSlashMenu
+handleSlashKeyDownImpl = handleSlashKeyDown
+
+const updateBubbleMenu = (instanceArg = null) => {
+  const instance = instanceArg || editor?.value || null
+  if (!instance || props.readonly) {
+    closeBubbleMenu()
+    return
+  }
+
+  const selection = instance.state?.selection
+  if (!selection || selection.empty) {
+    closeBubbleMenu()
+    return
+  }
+
+  const canvasRect = editorCanvasRef.value?.getBoundingClientRect?.()
+  if (!canvasRect) {
+    closeBubbleMenu()
+    return
+  }
+
+  const fromCoords = instance.view.coordsAtPos(selection.from)
+  const toCoords = instance.view.coordsAtPos(selection.to)
+  const centerX = (fromCoords.left + toCoords.right) / 2
+  const anchorTop = Math.min(fromCoords.top, toCoords.top)
+
+  bubbleMenuUi.value = {
+    open: true,
+    left: Math.max(8, Math.round(centerX - canvasRect.left - 120)),
+    top: Math.max(8, Math.round(anchorTop - canvasRect.top - 44))
+  }
+}
+
+updateBubbleMenuImpl = updateBubbleMenu
+
+const onBlockHandleMenuClick = (event) => {
+  if (props.readonly) {
+    return
+  }
+
+  const sourceIndex = blockDragUi.value.sourceIndex
+  if (sourceIndex < 0) {
+    return
+  }
+  focusTopLevelBlockByIndex(sourceIndex)
+
+  const targetRect = event?.currentTarget?.getBoundingClientRect?.()
+  const canvasRect = editorCanvasRef.value?.getBoundingClientRect?.()
+  const menuLeft = targetRect && canvasRect ? targetRect.left - canvasRect.left + 28 : 32
+  const menuTop = targetRect && canvasRect ? targetRect.top - canvasRect.top + 24 : 40
+
+  blockMenuUi.value = {
+    open: !blockMenuUi.value.open,
+    left: Math.max(8, Math.round(menuLeft)),
+    top: Math.max(8, Math.round(menuTop)),
+    sourceIndex
+  }
+}
+
+const onBlockMenuAction = (action) => {
+  if (props.readonly) {
+    return
+  }
+
+  focusTopLevelBlockByIndex(blockMenuUi.value.sourceIndex)
+  const runActionMap = {
+    'insert-paragraph': (instance) => instance.chain().focus().setParagraph().run(),
+    'insert-heading-1': (instance) => instance.chain().focus().setHeading({ level: 1 }).run(),
+    'insert-heading-2': (instance) => instance.chain().focus().setHeading({ level: 2 }).run(),
+    'insert-bullet': (instance) => instance.chain().focus().toggleBulletList().run(),
+    'insert-number': (instance) => instance.chain().focus().toggleOrderedList().run(),
+    'insert-task': (instance) => instance.chain().focus().toggleTaskList().run(),
+    'insert-quote': (instance) => instance.chain().focus().toggleBlockquote().run(),
+    'insert-code': (instance) => instance.chain().focus().toggleCodeBlock().run(),
+    'insert-rule': (instance) => instance.chain().focus().setHorizontalRule().run(),
+    'insert-table': (instance) =>
+      instance.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(),
+    'turn-paragraph': (instance) => instance.chain().focus().setParagraph().run(),
+    'turn-heading-1': (instance) => instance.chain().focus().setHeading({ level: 1 }).run(),
+    'turn-heading-2': (instance) => instance.chain().focus().setHeading({ level: 2 }).run(),
+    'turn-bullet': (instance) => instance.chain().focus().toggleBulletList().run(),
+    'turn-number': (instance) => instance.chain().focus().toggleOrderedList().run(),
+    'turn-task': (instance) => instance.chain().focus().toggleTaskList().run(),
+    'turn-quote': (instance) => instance.chain().focus().toggleBlockquote().run(),
+    'turn-code': (instance) => instance.chain().focus().toggleCodeBlock().run(),
+    'align-left': (instance) => instance.chain().focus().setTextAlign('left').run(),
+    'align-center': (instance) => instance.chain().focus().setTextAlign('center').run(),
+    'align-right': (instance) => instance.chain().focus().setTextAlign('right').run(),
+    'align-justify': (instance) => instance.chain().focus().setTextAlign('justify').run(),
+    undo: (instance) => instance.chain().focus().undo().run(),
+    redo: (instance) => instance.chain().focus().redo().run()
+  }
+
+  if (action === 'insert-callout') {
+    insertCallout()
+    closeBlockMenu()
+    return
+  }
+  if (action === 'insert-image') {
+    triggerImageUpload()
+    closeBlockMenu()
+    return
+  }
+  if (action === 'insert-video') {
+    triggerVideoUpload()
+    closeBlockMenu()
+    return
+  }
+  if (action === 'insert-math') {
+    insertMath()
+    closeBlockMenu()
+    return
+  }
+  if (action === 'duplicate-block') {
+    duplicateOrDeleteTopLevelBlock('duplicate')
+    closeBlockMenu()
+    return
+  }
+  if (action === 'delete-block') {
+    duplicateOrDeleteTopLevelBlock('delete')
+    closeBlockMenu()
+    return
+  }
+  if (action === 'reset-content') {
+    const confirmed = window.confirm('Reset document content? This cannot be undone.')
+    if (confirmed) {
+      resetContent()
+    }
+    closeBlockMenu()
+    return
+  }
+
+  runWithEditor((instance) => {
+    const handler = runActionMap[action]
+    return typeof handler === 'function' ? handler(instance) : false
+  })
+  closeBlockMenu()
+}
+
 // 暴露给父组件（App.vue）在 More 菜单中调用。
 defineExpose({
   importMarkdown,
@@ -641,6 +1058,9 @@ onBeforeUnmount(() => {
   // 卸载时必须清理所有监听和定时器，避免重复注册和内存泄漏。
   disposePersistence()
   endBlockDrag(false)
+  closeBlockMenu()
+  closeBubbleMenu()
+  closeSlashMenu()
   window.removeEventListener('resize', handleViewportChange)
   window.removeEventListener('scroll', handleViewportChange, true)
   document.removeEventListener('click', handleDocumentClick)
