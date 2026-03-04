@@ -18,6 +18,7 @@ const ALLOWED_AGENT_COMMAND_TYPES = new Set([
   'scroll_to_selection',
   'jump_heading',
   'jump_text',
+  'get_visible_range',
   'inspect_text_nodes',
   'focus_comment'
 ])

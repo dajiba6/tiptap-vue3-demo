@@ -517,6 +517,7 @@ const {
   scrollToSelection,
   jumpToHeading,
   jumpToText,
+  getVisibleRange,
   inspectTextNodes
 } = useEditorCommands({
   editor,
@@ -557,6 +558,7 @@ defineExpose({
   scrollToSelection,
   jumpToHeading,
   jumpToText,
+  getVisibleRange,
   inspectTextNodes,
   focusComment
 })

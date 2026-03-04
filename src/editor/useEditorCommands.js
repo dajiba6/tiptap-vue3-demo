@@ -111,6 +111,197 @@ const smoothScrollToEditorPosition = (instance, position, options = {}, getScrol
   return true
 }
 
+const VISIBLE_RANGE_OVERLAY_ID = '__agent-visible-range-overlay'
+const VISIBLE_RANGE_OVERLAY_LABEL_ID = '__agent-visible-range-overlay-label'
+let visibleRangeOverlayTimer = null
+
+const toFiniteNumber = (value, fallback = 0) => {
+  const numberValue = Number(value)
+  if (!Number.isFinite(numberValue)) {
+    return fallback
+  }
+  return numberValue
+}
+
+const toRectSnapshot = (rect) => {
+  if (!rect) {
+    return null
+  }
+  return {
+    top: Math.round(toFiniteNumber(rect.top, 0)),
+    right: Math.round(toFiniteNumber(rect.right, 0)),
+    bottom: Math.round(toFiniteNumber(rect.bottom, 0)),
+    left: Math.round(toFiniteNumber(rect.left, 0)),
+    width: Math.max(0, Math.round(toFiniteNumber(rect.width, 0))),
+    height: Math.max(0, Math.round(toFiniteNumber(rect.height, 0)))
+  }
+}
+
+const getWindowViewportRect = () => {
+  if (typeof window === 'undefined') {
+    return null
+  }
+  const width = window.innerWidth || document.documentElement?.clientWidth || 0
+  const height = window.innerHeight || document.documentElement?.clientHeight || 0
+  return {
+    top: 0,
+    left: 0,
+    right: width,
+    bottom: height,
+    width,
+    height
+  }
+}
+
+const intersectRects = (firstRect, secondRect) => {
+  if (!firstRect || !secondRect) {
+    return null
+  }
+
+  const top = Math.max(firstRect.top, secondRect.top)
+  const bottom = Math.min(firstRect.bottom, secondRect.bottom)
+  const left = Math.max(firstRect.left, secondRect.left)
+  const right = Math.min(firstRect.right, secondRect.right)
+  if (bottom <= top || right <= left) {
+    return null
+  }
+
+  return {
+    top,
+    right,
+    bottom,
+    left,
+    width: right - left,
+    height: bottom - top
+  }
+}
+
+const resolveViewportRect = (scrollContainer) => {
+  const windowRect = getWindowViewportRect()
+  if (!windowRect) {
+    return null
+  }
+  if (typeof window !== 'undefined' && scrollContainer === window) {
+    return { rect: windowRect, source: 'window' }
+  }
+
+  if (scrollContainer && typeof scrollContainer.getBoundingClientRect === 'function') {
+    const containerRect = scrollContainer.getBoundingClientRect()
+    const clippedRect = intersectRects(containerRect, windowRect)
+    return {
+      rect: clippedRect,
+      source: 'container',
+      containerRect
+    }
+  }
+
+  return { rect: windowRect, source: 'window' }
+}
+
+const resolveSampleX = (instance, editorRect, payload = {}) => {
+  const customSampleX = toFiniteNumber(payload.sampleX, NaN)
+  if (Number.isFinite(customSampleX)) {
+    return Math.min(Math.max(customSampleX, editorRect.left + 1), editorRect.right - 1)
+  }
+
+  const ratioRaw = toFiniteNumber(payload.sampleXRatio, NaN)
+  if (Number.isFinite(ratioRaw)) {
+    const ratio = Math.max(0.05, Math.min(0.95, ratioRaw))
+    return editorRect.left + editorRect.width * ratio
+  }
+
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return editorRect.left + editorRect.width / 2
+  }
+
+  const style = window.getComputedStyle(instance.view.dom)
+  const paddingLeft = toFiniteNumber(style?.paddingLeft, 0)
+  const borderLeft = toFiniteNumber(style?.borderLeftWidth, 0)
+  const contentInset = Math.ceil(paddingLeft + borderLeft + 4)
+  const clampedX = Math.min(
+    Math.max(editorRect.left + contentInset, editorRect.left + 1),
+    editorRect.right - 1
+  )
+  return clampedX
+}
+
+const resolvePosAtCoords = (view, x, y, direction) => {
+  const offsets = [0, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128]
+  for (const offset of offsets) {
+    const candidateY = direction === 'up' ? y - offset : y + offset
+    const result = view.posAtCoords({ left: x, top: candidateY })
+    if (result && Number.isInteger(result.pos)) {
+      return {
+        ...result,
+        y: candidateY
+      }
+    }
+  }
+  return null
+}
+
+const removeVisibleRangeOverlay = () => {
+  if (typeof document === 'undefined') {
+    return
+  }
+  const overlay = document.getElementById(VISIBLE_RANGE_OVERLAY_ID)
+  if (overlay) {
+    overlay.remove()
+  }
+  const label = document.getElementById(VISIBLE_RANGE_OVERLAY_LABEL_ID)
+  if (label) {
+    label.remove()
+  }
+  if (visibleRangeOverlayTimer) {
+    clearTimeout(visibleRangeOverlayTimer)
+    visibleRangeOverlayTimer = null
+  }
+}
+
+const drawVisibleRangeOverlay = (intersectionRect, labelText, durationMs = 2000) => {
+  if (typeof document === 'undefined' || !intersectionRect) {
+    return
+  }
+  removeVisibleRangeOverlay()
+
+  const overlay = document.createElement('div')
+  overlay.id = VISIBLE_RANGE_OVERLAY_ID
+  overlay.style.position = 'fixed'
+  overlay.style.pointerEvents = 'none'
+  overlay.style.zIndex = '2147483000'
+  overlay.style.left = `${intersectionRect.left}px`
+  overlay.style.top = `${intersectionRect.top}px`
+  overlay.style.width = `${intersectionRect.width}px`
+  overlay.style.height = `${intersectionRect.height}px`
+  overlay.style.background = 'rgba(15, 127, 255, 0.16)'
+  overlay.style.border = '2px solid rgba(15, 127, 255, 0.9)'
+  overlay.style.borderRadius = '6px'
+  overlay.style.boxSizing = 'border-box'
+  document.body.appendChild(overlay)
+
+  const label = document.createElement('div')
+  label.id = VISIBLE_RANGE_OVERLAY_LABEL_ID
+  label.style.position = 'fixed'
+  label.style.pointerEvents = 'none'
+  label.style.zIndex = '2147483001'
+  label.style.left = `${intersectionRect.left}px`
+  label.style.top = `${Math.max(4, intersectionRect.top - 28)}px`
+  label.style.padding = '4px 8px'
+  label.style.borderRadius = '4px'
+  label.style.background = 'rgba(17, 24, 39, 0.92)'
+  label.style.color = '#fff'
+  label.style.fontSize = '12px'
+  label.style.lineHeight = '1'
+  label.style.fontFamily = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
+  label.textContent = labelText || 'visible-range'
+  document.body.appendChild(label)
+
+  const safeDuration = Math.max(200, toFiniteNumber(durationMs, 2000))
+  visibleRangeOverlayTimer = setTimeout(() => {
+    removeVisibleRangeOverlay()
+  }, safeDuration)
+}
+
 export const useEditorCommands = ({
   editor,
   commentItems,
@@ -436,6 +627,110 @@ export const useEditorCommands = ({
     }
   }
 
+  const getVisibleRange = (payload = {}) => {
+    const instance = editor.value
+    if (!instance?.view?.dom) {
+      return { ok: false, message: 'Editor is not ready' }
+    }
+
+    const editorRect = instance.view.dom.getBoundingClientRect()
+    if (!editorRect || editorRect.width <= 0 || editorRect.height <= 0) {
+      return { ok: false, message: 'Editor rect is invalid' }
+    }
+
+    const scrollContainer = resolveScrollContainer(getScrollContainer)
+    const viewportResult = resolveViewportRect(scrollContainer)
+    const viewportRect = viewportResult?.rect
+    if (!viewportRect) {
+      return { ok: false, message: 'Viewport rect is unavailable' }
+    }
+
+    const intersectionRect = intersectRects(editorRect, viewportRect)
+    const includeRects = payload?.includeRects !== false
+    const visualize = payload?.visualize === true
+
+    if (!intersectionRect) {
+      if (visualize) {
+        removeVisibleRangeOverlay()
+      }
+      return {
+        ok: true,
+        data: {
+          visible: false,
+          from: null,
+          to: null,
+          maxPosition: getDocMaxPosition(instance),
+          source: viewportResult?.source || 'window',
+          ...(includeRects
+            ? {
+                editorRect: toRectSnapshot(editorRect),
+                viewportRect: toRectSnapshot(viewportRect),
+                intersectionRect: null
+              }
+            : {})
+        }
+      }
+    }
+
+    const topSampleY = Math.min(intersectionRect.bottom - 1, intersectionRect.top + 1)
+    const bottomSampleY = Math.max(intersectionRect.top + 1, intersectionRect.bottom - 1)
+    const sampleX = resolveSampleX(instance, editorRect, payload)
+    const topPos = resolvePosAtCoords(instance.view, sampleX, topSampleY, 'down')
+    const bottomPos = resolvePosAtCoords(instance.view, sampleX, bottomSampleY, 'up')
+    const maxPosition = getDocMaxPosition(instance)
+
+    if (!Number.isInteger(maxPosition) || maxPosition < 0) {
+      return { ok: false, message: 'Editor max position is unavailable' }
+    }
+
+    const rawFrom = topPos?.pos ?? bottomPos?.pos
+    const rawTo = bottomPos?.pos ?? topPos?.pos
+    if (!Number.isInteger(rawFrom) || !Number.isInteger(rawTo)) {
+      return { ok: false, message: 'Visible range cannot be resolved' }
+    }
+
+    const from = Math.max(0, Math.min(Math.min(rawFrom, rawTo), maxPosition))
+    const to = Math.max(0, Math.min(Math.max(rawFrom, rawTo), maxPosition))
+    if (visualize) {
+      drawVisibleRangeOverlay(
+        intersectionRect,
+        payload?.label || `visible-range ${from}-${to}`,
+        payload?.visualDurationMs
+      )
+    }
+
+    return {
+      ok: true,
+      data: {
+        visible: true,
+        from,
+        to,
+        maxPosition,
+        sampleX: Math.round(sampleX),
+        source: viewportResult?.source || 'window',
+        ...(includeRects
+          ? {
+              editorRect: toRectSnapshot(editorRect),
+              viewportRect: toRectSnapshot(viewportRect),
+              intersectionRect: toRectSnapshot(intersectionRect)
+            }
+          : {}),
+        debug: {
+          topPoint: {
+            x: Math.round(sampleX),
+            y: Math.round(topPos?.y ?? topSampleY),
+            pos: Number.isInteger(topPos?.pos) ? topPos.pos : null
+          },
+          bottomPoint: {
+            x: Math.round(sampleX),
+            y: Math.round(bottomPos?.y ?? bottomSampleY),
+            pos: Number.isInteger(bottomPos?.pos) ? bottomPos.pos : null
+          }
+        }
+      }
+    }
+  }
+
   const inspectTextNodes = (payload = {}) => {
     if (!editor.value) {
       return { ok: false, message: 'Editor is not ready' }
@@ -506,6 +801,7 @@ export const useEditorCommands = ({
     scrollToSelection,
     jumpToHeading,
     jumpToText,
+    getVisibleRange,
     inspectTextNodes
   }
 }
