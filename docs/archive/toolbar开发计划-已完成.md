@@ -10,8 +10,8 @@
 | 阶段 | 状态 | 说明 |
 |---|---|---|
 | 阶段 A（功能并存） | 已完成（已验收） | 新增 Slash/Bubble/Block 菜单，顶部 Toolbar 仍保留，修复 Bubble 鼠标松开误关闭 |
-| 阶段 B（默认切换） | 已完成（待验收） | 已移除页面顶部 `EditorToolbar` 入口，默认仅保留 `/`、Bubble、Block 菜单 |
-| 阶段 C（清理） | 已完成（待验收） | 已删除 `EditorToolbar.vue`，清理旧入口代码路径 |
+| 阶段 B（默认切换） | 已完成（已验收） | 已移除页面顶部 `EditorToolbar` 入口，默认仅保留 `/`、Bubble、Block 菜单 |
+| 阶段 C（清理） | 已完成（已验收） | 已删除 `EditorToolbar.vue`，清理旧入口代码路径 |
 
 阶段 A 已实现项（代码侧）：
 
