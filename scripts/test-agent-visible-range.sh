@@ -17,7 +17,9 @@ require_cmd() {
 }
 
 to_bool() {
-  case "${1,,}" in
+  local raw
+  raw="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
+  case "$raw" in
     1|true|yes|y|on) echo "true" ;;
     0|false|no|n|off) echo "false" ;;
     *) echo "true" ;;
@@ -85,10 +87,8 @@ assert_result() {
     const target = payload.items.find((item) => item && item.id === commandId);
     if (!target) {
       process.stdout.write("PENDING");
-      return;
-    }
-
-    if (target.status === "completed") {
+      process.exit(0);
+    } else if (target.status === "completed") {
       console.log("COMPLETED");
       console.log(JSON.stringify({
         id: target.id,
@@ -99,10 +99,8 @@ assert_result() {
         data: target.result?.data ?? null,
         summary: payload.summary || null
       }, null, 2));
-      return;
-    }
-
-    if (target.status === "failed") {
+      process.exit(0);
+    } else if (target.status === "failed") {
       console.error("FAILED");
       console.error(JSON.stringify({
         id: target.id,
@@ -113,9 +111,10 @@ assert_result() {
         summary: payload.summary || null
       }, null, 2));
       process.exit(1);
+    } else {
+      process.stdout.write(String(target.status || "pending").toUpperCase());
+      process.exit(0);
     }
-
-    process.stdout.write(target.status.toUpperCase());
   ' "$command_id" "$response"
 }
 
