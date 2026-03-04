@@ -31,6 +31,30 @@ const normalizeSelectionRange = (instance, rangeLike) => {
   return { from, to, maxPosition }
 }
 
+const clampNumber = (value, min, max) => Math.min(Math.max(value, min), max)
+
+const serializeMarkdownFromJson = (instance, docJson, fallback = '') => {
+  if (!instance) {
+    return fallback
+  }
+  const markdownManager = instance.storage?.markdown?.manager
+  if (markdownManager && typeof markdownManager.serialize === 'function') {
+    try {
+      return String(markdownManager.serialize(docJson) || '')
+    } catch (error) {
+      return fallback
+    }
+  }
+  if (docJson && typeof instance.getMarkdown === 'function') {
+    try {
+      return String(instance.getMarkdown() || '')
+    } catch (error) {
+      return fallback
+    }
+  }
+  return fallback
+}
+
 const resolveScrollContainer = (getScrollContainer) => {
   if (typeof getScrollContainer === 'function') {
     const container = getScrollContainer()
@@ -198,31 +222,44 @@ const resolveViewportRect = (scrollContainer) => {
   return { rect: windowRect, source: 'window' }
 }
 
-const resolveSampleX = (instance, editorRect, payload = {}) => {
+const resolveSampleXs = (instance, editorRect, payload = {}) => {
+  const clampX = (value) => Math.min(Math.max(value, editorRect.left + 1), editorRect.right - 1)
+  const dedupe = (values) => {
+    const result = []
+    for (const value of values) {
+      const rounded = Math.round(value)
+      if (!result.some((item) => Math.abs(item - rounded) <= 1)) {
+        result.push(rounded)
+      }
+    }
+    return result
+  }
+
   const customSampleX = toFiniteNumber(payload.sampleX, NaN)
   if (Number.isFinite(customSampleX)) {
-    return Math.min(Math.max(customSampleX, editorRect.left + 1), editorRect.right - 1)
+    return [clampX(customSampleX)]
   }
 
   const ratioRaw = toFiniteNumber(payload.sampleXRatio, NaN)
   if (Number.isFinite(ratioRaw)) {
     const ratio = Math.max(0.05, Math.min(0.95, ratioRaw))
-    return editorRect.left + editorRect.width * ratio
+    return [clampX(editorRect.left + editorRect.width * ratio)]
   }
 
   if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
-    return editorRect.left + editorRect.width / 2
+    return dedupe([clampX(editorRect.left + editorRect.width / 2)])
   }
 
-  const style = window.getComputedStyle(instance.view.dom)
+  const paddingSource = instance.view.dom?.closest?.('.tiptap') || instance.view.dom
+  const style = window.getComputedStyle(paddingSource)
   const paddingLeft = toFiniteNumber(style?.paddingLeft, 0)
   const borderLeft = toFiniteNumber(style?.borderLeftWidth, 0)
-  const contentInset = Math.ceil(paddingLeft + borderLeft + 4)
-  const clampedX = Math.min(
-    Math.max(editorRect.left + contentInset, editorRect.left + 1),
-    editorRect.right - 1
-  )
-  return clampedX
+  const contentInset = Math.ceil(paddingLeft + borderLeft + 8)
+  const leftSample = clampX(editorRect.left + contentInset)
+  const centerSample = clampX(editorRect.left + editorRect.width * 0.5)
+  const rightSample = clampX(editorRect.right - contentInset)
+
+  return dedupe([leftSample, centerSample, rightSample])
 }
 
 const resolvePosAtCoords = (view, x, y, direction) => {
@@ -674,23 +711,53 @@ export const useEditorCommands = ({
 
     const topSampleY = Math.min(intersectionRect.bottom - 1, intersectionRect.top + 1)
     const bottomSampleY = Math.max(intersectionRect.top + 1, intersectionRect.bottom - 1)
-    const sampleX = resolveSampleX(instance, editorRect, payload)
-    const topPos = resolvePosAtCoords(instance.view, sampleX, topSampleY, 'down')
-    const bottomPos = resolvePosAtCoords(instance.view, sampleX, bottomSampleY, 'up')
     const maxPosition = getDocMaxPosition(instance)
 
     if (!Number.isInteger(maxPosition) || maxPosition < 0) {
       return { ok: false, message: 'Editor max position is unavailable' }
     }
 
-    const rawFrom = topPos?.pos ?? bottomPos?.pos
-    const rawTo = bottomPos?.pos ?? topPos?.pos
-    if (!Number.isInteger(rawFrom) || !Number.isInteger(rawTo)) {
+    const sampleXs = resolveSampleXs(instance, editorRect, payload)
+    const candidates = []
+    for (const sampleX of sampleXs) {
+      const topPos = resolvePosAtCoords(instance.view, sampleX, topSampleY, 'down')
+      const bottomPos = resolvePosAtCoords(instance.view, sampleX, bottomSampleY, 'up')
+      const rawFrom = topPos?.pos ?? bottomPos?.pos
+      const rawTo = bottomPos?.pos ?? topPos?.pos
+      if (!Number.isInteger(rawFrom) || !Number.isInteger(rawTo)) {
+        continue
+      }
+
+      const from = Math.max(0, Math.min(Math.min(rawFrom, rawTo), maxPosition))
+      const to = Math.max(0, Math.min(Math.max(rawFrom, rawTo), maxPosition))
+      candidates.push({
+        sampleX,
+        from,
+        to,
+        span: Math.max(0, to - from),
+        topPos,
+        bottomPos
+      })
+    }
+
+    if (candidates.length === 0) {
       return { ok: false, message: 'Visible range cannot be resolved' }
     }
 
-    const from = Math.max(0, Math.min(Math.min(rawFrom, rawTo), maxPosition))
-    const to = Math.max(0, Math.min(Math.max(rawFrom, rawTo), maxPosition))
+    candidates.sort((left, right) => {
+      if (right.span !== left.span) {
+        return right.span - left.span
+      }
+      if (left.from !== right.from) {
+        return left.from - right.from
+      }
+      return right.to - left.to
+    })
+    const best = candidates[0]
+    const from = best.from
+    const to = best.to
+    const selectedSampleX = best.sampleX
+
     if (visualize) {
       drawVisibleRangeOverlay(
         intersectionRect,
@@ -706,7 +773,7 @@ export const useEditorCommands = ({
         from,
         to,
         maxPosition,
-        sampleX: Math.round(sampleX),
+        sampleX: Math.round(selectedSampleX),
         source: viewportResult?.source || 'window',
         ...(includeRects
           ? {
@@ -716,19 +783,173 @@ export const useEditorCommands = ({
             }
           : {}),
         debug: {
+          sampleCount: sampleXs.length,
+          selectedSampleX: Math.round(selectedSampleX),
+          samples: candidates.map((item) => ({
+            sampleX: Math.round(item.sampleX),
+            from: item.from,
+            to: item.to,
+            span: item.span
+          })),
           topPoint: {
-            x: Math.round(sampleX),
-            y: Math.round(topPos?.y ?? topSampleY),
-            pos: Number.isInteger(topPos?.pos) ? topPos.pos : null
+            x: Math.round(selectedSampleX),
+            y: Math.round(best.topPos?.y ?? topSampleY),
+            pos: Number.isInteger(best.topPos?.pos) ? best.topPos.pos : null
           },
           bottomPoint: {
-            x: Math.round(sampleX),
-            y: Math.round(bottomPos?.y ?? bottomSampleY),
-            pos: Number.isInteger(bottomPos?.pos) ? bottomPos.pos : null
+            x: Math.round(selectedSampleX),
+            y: Math.round(best.bottomPos?.y ?? bottomSampleY),
+            pos: Number.isInteger(best.bottomPos?.pos) ? best.bottomPos.pos : null
           }
         }
       }
     }
+  }
+
+  const getVisibleContent = (payload = {}) => {
+    const instance = editor.value
+    if (!instance?.state?.doc) {
+      return { ok: false, message: 'Editor is not ready' }
+    }
+
+    const includeMarkdown = payload?.includeMarkdown !== false
+    const includeText = payload?.includeText === true
+    const includeBlocks = payload?.includeBlocks !== false
+    const maxCharsRaw = toIntegerOrNull(payload?.maxChars)
+    const maxChars = maxCharsRaw !== null ? clampNumber(maxCharsRaw, 1, 20000) : 4000
+    const maxBlocksRaw = toIntegerOrNull(payload?.maxBlocks)
+    const maxBlocks = maxBlocksRaw !== null ? clampNumber(maxBlocksRaw, 1, 500) : 120
+    const maxBlockTextCharsRaw = toIntegerOrNull(payload?.maxBlockTextChars)
+    const maxBlockTextChars =
+      maxBlockTextCharsRaw !== null ? clampNumber(maxBlockTextCharsRaw, 20, 1000) : 240
+
+    const explicitFrom = toIntegerOrNull(payload?.from)
+    const explicitTo = toIntegerOrNull(payload?.to)
+    const hasExplicitFrom = explicitFrom !== null
+    const hasExplicitTo = explicitTo !== null
+    if (hasExplicitFrom !== hasExplicitTo) {
+      return { ok: false, message: 'Both from and to are required when using explicit range' }
+    }
+
+    let normalizedRange = null
+    let rangeSource = 'visible_range'
+    if (hasExplicitFrom && hasExplicitTo) {
+      normalizedRange = normalizeSelectionRange(instance, { from: explicitFrom, to: explicitTo })
+      rangeSource = 'payload'
+    } else {
+      const visibleRangeResult = getVisibleRange({ includeRects: false, visualize: false })
+      if (!visibleRangeResult?.ok) {
+        return visibleRangeResult || { ok: false, message: 'Visible range resolve failed' }
+      }
+      const visibleRange = visibleRangeResult.data
+      if (!visibleRange?.visible) {
+        return {
+          ok: true,
+          data: {
+            visible: false,
+            from: null,
+            to: null,
+            source: rangeSource,
+            charCount: 0,
+            truncated: false,
+            ...(includeMarkdown ? { markdown: '' } : {}),
+            ...(includeText ? { text: '' } : {}),
+            ...(includeBlocks ? { blocks: [] } : {})
+          }
+        }
+      }
+      normalizedRange = normalizeSelectionRange(instance, {
+        from: visibleRange.from,
+        to: visibleRange.to
+      })
+    }
+
+    if (!normalizedRange) {
+      return { ok: false, message: 'Invalid content range' }
+    }
+
+    const selectedText = instance.state.doc.textBetween(normalizedRange.from, normalizedRange.to, '\n', '\n')
+    const charCount = selectedText.length
+    const truncated = charCount > maxChars
+    const textOutput = truncated ? selectedText.slice(0, maxChars) : selectedText
+
+    const data = {
+      visible: true,
+      from: normalizedRange.from,
+      to: normalizedRange.to,
+      source: rangeSource,
+      charCount,
+      truncated
+    }
+
+    const topLevelBlocks = []
+    instance.state.doc.forEach((node, offset) => {
+      const nodeFrom = offset + 1
+      const nodeTo = Math.max(nodeFrom, offset + node.nodeSize - 1)
+      if (nodeTo < normalizedRange.from || nodeFrom > normalizedRange.to) {
+        return
+      }
+      topLevelBlocks.push({
+        node,
+        nodeFrom,
+        nodeTo
+      })
+    })
+
+    if (includeText) {
+      data.text = textOutput
+    }
+
+    if (includeBlocks) {
+      const blocks = []
+      const totalBlocks = topLevelBlocks.length
+      let blocksTruncated = false
+
+      topLevelBlocks.forEach(({ node, nodeFrom, nodeTo }) => {
+        if (blocks.length >= maxBlocks) {
+          blocksTruncated = true
+          return
+        }
+
+        const overlapFrom = Math.max(normalizedRange.from, nodeFrom)
+        const overlapTo = Math.max(overlapFrom, Math.min(normalizedRange.to, nodeTo))
+        const blockRawText = instance.state.doc.textBetween(overlapFrom, overlapTo, '\n', '\n').trim()
+        const blockText =
+          blockRawText.length > maxBlockTextChars
+            ? blockRawText.slice(0, maxBlockTextChars)
+            : blockRawText
+
+        const block = {
+          type: node.type?.name || 'unknown',
+          from: overlapFrom,
+          to: overlapTo,
+          size: Math.max(0, overlapTo - overlapFrom),
+          text: blockText
+        }
+        if (Number.isInteger(node?.attrs?.level)) {
+          block.level = node.attrs.level
+        }
+        blocks.push(block)
+      })
+
+      data.blocks = blocks
+      data.totalBlocks = totalBlocks
+      data.blocksTruncated = blocksTruncated
+    }
+
+    if (includeMarkdown) {
+      const snippetDocJson = {
+        type: 'doc',
+        content: topLevelBlocks.map(({ node }) => node.toJSON())
+      }
+      let markdown = serializeMarkdownFromJson(instance, snippetDocJson, textOutput)
+      if (markdown.length > maxChars) {
+        markdown = markdown.slice(0, maxChars)
+      }
+      data.markdown = markdown
+    }
+
+    return { ok: true, data }
   }
 
   const inspectTextNodes = (payload = {}) => {
@@ -802,6 +1023,7 @@ export const useEditorCommands = ({
     jumpToHeading,
     jumpToText,
     getVisibleRange,
+    getVisibleContent,
     inspectTextNodes
   }
 }

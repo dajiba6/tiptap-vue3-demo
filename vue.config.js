@@ -19,6 +19,7 @@ const ALLOWED_AGENT_COMMAND_TYPES = new Set([
   'jump_heading',
   'jump_text',
   'get_visible_range',
+  'get_visible_content',
   'inspect_text_nodes',
   'focus_comment'
 ])

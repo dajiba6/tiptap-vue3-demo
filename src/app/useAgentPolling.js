@@ -6,6 +6,7 @@ const DEFAULT_AGENT_COMMANDS = [
   'jump_heading',
   'jump_text',
   'get_visible_range',
+  'get_visible_content',
   'inspect_text_nodes',
   'focus_comment'
 ]
@@ -121,6 +122,10 @@ export const useAgentPolling = ({
 
     if (type === 'get_visible_range') {
       return runEditorMethod('getVisibleRange', payload)
+    }
+
+    if (type === 'get_visible_content') {
+      return runEditorMethod('getVisibleContent', payload)
     }
 
     if (type === 'inspect_text_nodes') {

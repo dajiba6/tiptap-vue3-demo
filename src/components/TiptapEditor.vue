@@ -119,6 +119,36 @@ const ExtendedImage = Image.extend({
   }
 })
 
+const LOCAL_VIDEO_OPEN = '[[video:'
+const LOCAL_VIDEO_REGEX = /^\[\[video:([^\]|]*)(?:\|([^\]|]*))?(?:\|([^\]|]*))?\]\]/
+
+const encodeVideoField = (value) => encodeURIComponent(String(value || ''))
+
+const decodeVideoField = (value) => {
+  if (!value) {
+    return ''
+  }
+  try {
+    return decodeURIComponent(value)
+  } catch (error) {
+    return String(value)
+  }
+}
+
+const normalizeLocalVideoAttrs = (attrs = {}) => {
+  const sourceRef = String(attrs.sourceRef || attrs.src || '').trim().slice(0, 1200)
+  const src = String(attrs.src || sourceRef).trim().slice(0, 1200)
+  const title = String(attrs.title || '').trim().slice(0, 300)
+  const mime = String(attrs.mime || '').trim().slice(0, 100)
+
+  return {
+    src,
+    sourceRef: sourceRef || src || null,
+    title,
+    mime
+  }
+}
+
 const LocalVideo = TiptapNode.create({
   name: 'localVideo',
   group: 'block',
@@ -159,6 +189,48 @@ const LocalVideo = TiptapNode.create({
     return {
       // 供业务层统一调用，避免直接操作原始 JSON。
       setLocalVideo: (attrs) => ({ commands }) => commands.insertContent({ type: this.name, attrs })
+    }
+  },
+  parseMarkdown: (token, helpers) => {
+    const attrs = normalizeLocalVideoAttrs({
+      sourceRef: decodeVideoField(token.sourceRef || ''),
+      src: decodeVideoField(token.src || ''),
+      title: decodeVideoField(token.title || ''),
+      mime: decodeVideoField(token.mime || '')
+    })
+    if (!attrs.sourceRef && !attrs.src) {
+      return []
+    }
+    return helpers.createNode('localVideo', attrs)
+  },
+  renderMarkdown: (node) => {
+    const attrs = normalizeLocalVideoAttrs(node.attrs || {})
+    const fields = [attrs.sourceRef || attrs.src || '', attrs.title || '', attrs.mime || '']
+    while (fields.length > 0 && !fields[fields.length - 1]) {
+      fields.pop()
+    }
+    const encoded = fields.map((item) => encodeVideoField(item)).join('|')
+    return `[[video:${encoded}]]`
+  },
+  markdownTokenizer: {
+    name: 'localVideo',
+    level: 'block',
+    start: (src) => src.indexOf(LOCAL_VIDEO_OPEN),
+    tokenize(src) {
+      const match = LOCAL_VIDEO_REGEX.exec(src)
+      if (!match) {
+        return undefined
+      }
+
+      const [raw, sourceRef = '', title = '', mime = ''] = match
+      return {
+        type: 'localVideo',
+        raw,
+        sourceRef,
+        src: sourceRef,
+        title,
+        mime
+      }
     }
   }
 })
@@ -518,6 +590,7 @@ const {
   jumpToHeading,
   jumpToText,
   getVisibleRange,
+  getVisibleContent,
   inspectTextNodes
 } = useEditorCommands({
   editor,
@@ -559,6 +632,7 @@ defineExpose({
   jumpToHeading,
   jumpToText,
   getVisibleRange,
+  getVisibleContent,
   inspectTextNodes,
   focusComment
 })

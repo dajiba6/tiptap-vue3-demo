@@ -74,6 +74,32 @@ describe('useAgentPolling', () => {
     expect(result).toEqual({ ok: true, data: { visible: true, from: 10, to: 40 } })
   })
 
+  test('executeEditorCommand dispatches get_visible_content to editor bridge', async () => {
+    const editorRef = ref({
+      getVisibleContent: jest.fn().mockReturnValue({
+        ok: true,
+        data: { visible: true, from: 10, to: 40, text: 'sample' }
+      })
+    })
+    const sharedReady = ref(true)
+    const { executeEditorCommand } = useAgentPolling({
+      editorRef,
+      sharedReady,
+      agentApi: {
+        pollCommand: jest.fn(),
+        reportCommandResult: jest.fn()
+      }
+    })
+
+    const result = await executeEditorCommand({
+      type: 'get_visible_content',
+      payload: { maxChars: 1000 }
+    })
+
+    expect(editorRef.value.getVisibleContent).toHaveBeenCalledWith({ maxChars: 1000 })
+    expect(result).toEqual({ ok: true, data: { visible: true, from: 10, to: 40, text: 'sample' } })
+  })
+
   test('executeEditorCommand forwards focus_comment options to editor bridge', async () => {
     const editorRef = ref({
       focusComment: jest.fn().mockReturnValue({ ok: true, data: { commentId: 'c_1' } })

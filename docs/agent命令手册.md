@@ -368,6 +368,91 @@ window.editorAgent.commands
 }
 ```
 
+---
+
+## 4.8 `get_visible_content`
+
+用途：获取当前可见范围对应的可讲解文本与块信息。
+
+请求：
+
+```json
+{
+  "type": "get_visible_content",
+  "payload": {
+    "includeMarkdown": true,
+    "includeText": true,
+    "includeBlocks": true,
+    "maxChars": 1200
+  }
+}
+```
+
+参数：
+
+1. `from`（可选）：起始文档位置
+2. `to`（可选）：结束文档位置（`from/to` 要么都传，要么都不传）
+3. `includeText`（可选）：是否返回拼接文本，默认 `false`
+4. `includeBlocks`（可选）：是否返回块级结构，默认 `true`
+5. `includeMarkdown`（可选）：是否返回可见块序列化后的 Markdown 源码，默认 `true`
+6. `maxChars`（可选）：文本/markdown 最大长度，默认 `4000`
+7. `maxBlocks`（可选）：块数量上限，默认 `120`
+8. `maxBlockTextChars`（可选）：单块文本截断上限，默认 `240`
+
+返回（成功，编辑器可见）：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "visible": true,
+    "from": 2,
+    "to": 115,
+    "source": "visible_range",
+    "charCount": 932,
+    "truncated": false,
+    "markdown": "# Week 2 Demo Editor\n\nThis editor supports ...",
+    "text": "....",
+    "blocks": [
+      { "type": "heading", "from": 2, "to": 30, "size": 28, "text": "Week 2 Demo Editor", "level": 1 },
+      { "type": "paragraph", "from": 31, "to": 115, "size": 84, "text": "This editor supports..." }
+    ],
+    "totalBlocks": 2,
+    "blocksTruncated": false
+  }
+}
+```
+
+视频节点在 markdown 中使用自定义块语法：
+
+```md
+[[video:<url-encoded-sourceRef>|<url-encoded-title>|<url-encoded-mime>]]
+```
+
+例如：
+
+```md
+[[video:shared-media%3A%2F%2F1772506502160_6n9z1j4|%E3%80%90%E5%8D%A1%E5%8D%A1%E3%80%91agent-skills.mp4|video%2Fmp4]]
+```
+
+返回（成功，但当前不可见）：
+
+```json
+{
+  "ok": true,
+  "data": {
+    "visible": false,
+    "from": null,
+    "to": null,
+    "source": "visible_range",
+    "charCount": 0,
+    "truncated": false,
+    "text": "",
+    "blocks": []
+  }
+}
+```
+
 ## 5. 执行层错误码（前端命令分发）
 
 来自 `useAgentPolling.executeEditorCommand`：
@@ -558,6 +643,26 @@ await window.editorAgent.execute({
 1. 运行时需保持编辑器页面打开且前端轮询运行中。
 2. 默认会开启可视化蓝框，便于肉眼验证“求交集区域”是否正确。
 3. 只有需要覆盖默认行为时，才传完整参数（`clientId/visualize/timeout/includeRects/label/duration`）。
+
+## 8.5 可见内容
+
+最简（推荐，自动参数）：
+
+```bash
+./scripts/test-agent-visible-content.sh
+```
+
+指定服务地址：
+
+```bash
+./scripts/test-agent-visible-content.sh http://localhost:<PORT>
+```
+
+说明：
+
+1. 该脚本会提交 `get_visible_content` 命令，并自动等待历史回执。
+2. 默认会打印 `FULL_MARKDOWN` 区块，便于直接查看源码输出。
+3. 默认校验：`visible` 字段存在；若 `visible=true`，则校验 `from/to` 和 `markdown/blocks` 结构。
 
 ---
 

@@ -182,11 +182,8 @@ export const useEditorDocumentActions = ({
         : editor.getMarkdown()
     const degradeState = detectMarkdownDowngrade(editor.getJSON())
 
-    if (degradeState.hasVideo || degradeState.hasMath) {
+    if (degradeState.hasMath) {
       const notes = []
-      if (degradeState.hasVideo) {
-        notes.push('localVideo')
-      }
       if (degradeState.hasMath) {
         notes.push('inlineMath')
       }
